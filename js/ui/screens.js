@@ -1,0 +1,238 @@
+// Contenu des écrans : menu principal, réglages, commandes, options, bilan, pause, fin.
+import { TEAMS } from '../sim/teams.js';
+import { DIFFICULTY_NAMES } from '../sim/constants.js';
+import { MODE_NAMES, saveSettings } from './storage.js';
+import { AIDES, conseils, tableau } from './touches.js';
+import { PAS_VUE, manettesMenu, rejoindreMenu } from './ecrans-manettes.js';
+
+const DURATIONS = [4, 6, 10].map((v) => ({ value: v, label: `${v} minutes` }));
+const DIFFS = DIFFICULTY_NAMES.map((label, value) => ({ value, label }));
+const TEAM_OPTS = TEAMS.map((t, value) => ({ value, label: t.name }));
+
+const choice = (label, obj, key, options, onChange) => ({
+  type: 'choice', label, options, value: obj[key],
+  onChange: (v) => { obj[key] = v; onChange && onChange(v); },
+});
+
+export function mainMenu(app) {
+  app.menus.show({
+    className: 'main',
+    title: '<span class="lions">LIONS</span> <em>&amp;</em> <span class="coqs">COQS</span>',
+    subtitle: 'Sénégal – France : le grand soir',
+    items: [
+      { label: '1 joueur', hint: 'Contre l\'ordinateur', primary: true, onSelect: () => setupMenu(app, 'solo') },
+      { label: '2 joueurs : face à face', hint: 'Chacun son équipe', onSelect: () => setupMenu(app, 'duel') },
+      { label: '2 joueurs : en équipe', hint: 'Ensemble contre l\'ordinateur', onSelect: () => setupMenu(app, 'coop') },
+      { label: 'Tirs au but', hint: 'La séance, à 1 ou 2', onSelect: () => setupMenu(app, 'shootout') },
+      { label: 'Commandes', onSelect: () => commandsMenu(app, () => mainMenu(app)) },
+      { label: 'Options', onSelect: () => optionsMenu(app, () => mainMenu(app)) },
+      { label: 'Bilan', onSelect: () => recordMenu(app) },
+    ],
+    footer: 'Flèches ou ZQSD pour choisir · Entrée pour valider · Échap pour revenir · Souris et manette acceptées',
+  });
+}
+
+export function setupMenu(app, mode) {
+  const s = app.settings.setup;
+  const items = [];
+  const save = () => saveSettings(app.settings);
+  if (mode === 'shootout') items.push(choice('Joueurs', s, 'players', [{ value: 1, label: '1 joueur' }, { value: 2, label: '2 joueurs' }], save));
+  items.push(choice(mode === 'duel' ? 'Équipe du joueur 1' : 'Votre équipe', s, 'team', TEAM_OPTS, save));
+  items.push(choice(mode === 'duel' ? 'Niveau des coéquipiers' : 'Difficulté', s, 'difficulty', DIFFS, save));
+  if (mode !== 'shootout') items.push(choice('Durée du match', s, 'duration', DURATIONS, save));
+  items.push(choice('Moment', s, 'night', [{ value: false, label: 'Jour' }, { value: true, label: 'Nuit' }], save));
+  items.push(choice('Temps', s, 'weather', [{ value: 'clear', label: 'Clair' }, { value: 'rain', label: 'Pluie' }], save));
+  if (mode !== 'shootout') {
+    items.push(choice('Hors-jeu', s, 'offside', [{ value: true, label: 'Activé' }, { value: false, label: 'Désactivé' }], save));
+    items.push(choice('En cas d\'égalité', s, 'drawRule', [{ value: 'draw', label: 'Match nul' }, { value: 'et', label: 'Prolongation et tirs au but' }], save));
+  }
+  items.push({
+    label: mode === 'shootout' ? 'Commencer la séance' : 'Coup d\'envoi', primary: true,
+    onSelect: () => {
+      save();
+      const two = mode === 'duel' || mode === 'coop' || (mode === 'shootout' && s.players === 2);
+      if (two) controlsMenu(app, mode);
+      else app.startMatch(mode, ['all']);
+    },
+  });
+  items.push({ label: 'Retour', onSelect: () => mainMenu(app) });
+  const title = { solo: '1 joueur', duel: 'Face à face', coop: 'En équipe', shootout: 'Tirs au but' }[mode];
+  app.menus.show({ title, subtitle: 'Réglages avant le match', items, onBack: () => mainMenu(app), className: 'setup' });
+}
+
+// « Manette 1 », et son nom quand on le connaît.
+export function deviceLabel(src, app = null) {
+  if (src === 'kb1') return 'Clavier : ZQSD';
+  if (src === 'kb2') return 'Clavier : flèches';
+  if (src === 'all') return 'Clavier et manette';
+  return app ? app.input.nomPad(+src.slice(3)) : `Manette ${+src.slice(3) + 1}`;
+}
+
+function availableDevices(app) {
+  const list = ['kb1', 'kb2', ...app.input.connectedPads().map((p) => `pad${p.index}`)];
+  return list.map((value) => ({ value, label: deviceLabel(value, app) }));
+}
+
+// Une colonne de touches par commande, puis ce qu'elles font en attaque, en défense et avec le gardien.
+export const keyTable = (app, sources) => tableau(colonnes(app, sources));
+
+function colonnes(app, sources) {
+  const seul = sources.length === 1;
+  return sources.map((src, i) => ({
+    titre: seul || sources.length > 2 ? 'Touches' : `Joueur ${i + 1}`,
+    sous: src === 'tactile' ? 'Écran' : deviceLabel(src === 'all' ? app.input.dernier : src, app),
+    L: app.input.libelles(src),
+  }));
+}
+
+// Les commandes de cet appareil : écran tactile, sinon les deux claviers ; puis les manettes vues.
+const commandesVues = (app) => [...(app.isTouch && !app.input.connectedPads().length ? ['tactile'] : ['kb1', 'kb2']), ...app.input.connectedPads().slice(0, 1).map((p) => `pad${p.index}`)];
+
+export function commandsMenu(app, back) {
+  app.menus.show({
+    title: 'Commandes',
+    html: keyTable(app, commandesVues(app)) + conseils(colonnes(app, commandesVues(app))) + '<p class="tips">En mode 1 joueur, les deux jeux de touches et la manette fonctionnent. Pause : Échap, ou le petit bouton de droite de la manette.</p>',
+    items: [{ label: 'Retour', primary: true, onSelect: back }],
+    onBack: back,
+    className: 'commands', padChange: () => commandsMenu(app, back),
+  });
+}
+
+export function controlsMenu(app, mode, inMatch = false, back = null, focus = '') {
+  const sources = app.pendingSources(inMatch);
+  const devices = availableDevices(app);
+  const rebuild = () => controlsMenu(app, mode, inMatch, back);
+  const set = (i) => (value) => {
+    const o = 1 - i;
+    // L'autre joueur garde le périphérique qu'il avait choisi, sauf s'il vient d'être pris.
+    if (app.chosen[o] !== value) sources[o] = app.chosen[o];
+    else sources[o] = sources[i];
+    sources[i] = value;
+    app.chosen[i] = value;
+    app.rebuildControls = rebuild;
+    rebuild();
+  };
+  const fini = (pris) => {
+    app.pendingSources(inMatch).splice(0, 2, ...pris);
+    app.chosen = [...pris];
+    app.rebuildControls = rebuild;
+    controlsMenu(app, mode, inMatch, back, inMatch ? 'Valider' : 'C\'est parti !');
+  };
+  const goBack = back || (() => { app.rebuildControls = null; setupMenu(app, mode); });
+  const items = [0, 1].map((i) => ({ type: 'choice', label: `Joueur ${i + 1}`, options: devices, value: sources[i], onChange: set(i) }));
+  items.push({
+    label: inMatch ? 'Valider' : 'C\'est parti !', primary: true,
+    onSelect: () => {
+      app.rebuildControls = null;
+      if (inMatch) { for (const s of [0, 1]) if (sources[s] !== app.input.sources[s]) app.perdues[s] = null; app.input.sources = [...sources]; goBack(); }
+      else app.startMatch(mode, [...sources]);
+    },
+  });
+  items.push({ label: 'Retour', onSelect: () => { app.rebuildControls = null; goBack(); } });
+  items.splice(2, 0, { label: 'Appuyer pour rejoindre', hint: 'Chacun prend sa commande', onSelect: () => { app.rebuildControls = null; rejoindreMenu(app, fini, rebuild); } });
+  const keep = app.rebuildControls !== null && app.menus.spec?.className === 'controls';
+  app.rebuildControls = rebuild;
+  app.menus.show({
+    title: 'Qui joue avec quoi ?',
+    subtitle: `${mode === 'coop' ? 'Deux joueurs, une seule équipe' : 'Branchez une manette à tout moment'}${app.input.connectedPads().length ? '' : `. ${PAS_VUE}`}`,
+    html: keyTable(app, sources) + (inMatch ? conseils(colonnes(app, sources)) : ''),
+    items,
+    onBack: () => { app.rebuildControls = null; goBack(); },
+    className: 'controls', focus,
+    // Une manette que personne n'a encore choisie rejoint en appuyant sur un de ses boutons.
+    capte: (e) => {
+      const src = `pad${e.index}`;
+      if (e.type !== 'appui' || sources.includes(src)) return false;
+      const i = [1, 0].find((s) => sources[s].startsWith('kb'));
+      if (i === undefined) return false;
+      app.audio.uiSelect(); set(i)(src);
+      return true;
+    },
+  }, keep);
+}
+
+export function optionsMenu(app, back, keep = false) {
+  const st = app.settings;
+  const save = () => saveSettings(st);
+  const vol = (label, key) => ({
+    type: 'slider', label, value: st.volumes[key],
+    onChange: (v) => { st.volumes[key] = v; app.applyVolumes(); save(); },
+  });
+  const voices = app.speech.synth.voices;
+  const synth = st.voiceMode === 'synth';
+  // La voix d'un match ne change pas en cours de route : le choix vaut pour le suivant.
+  const inMatch = app.state === 'pause';
+  const voiceOpts = [{ value: '', label: 'Automatique' }, ...voices.map((v) => ({ value: v.voiceURI, label: v.name.replace(/\s*\(.*français.*\)/i, '') }))];
+  const voiceItem = (label, who) => choice(label, st.voices, who, voices.length ? voiceOpts : [{ value: '', label: 'Aucune voix française' }], () => { save(); app.speech.preview(who); });
+  const source = choice('Voix des commentaires', st, 'voiceMode', [{ value: 'recorded', label: 'Enregistrées' }, { value: 'synth', label: 'Synthèse du navigateur' }],
+    () => { save(); optionsMenu(app, back, true); });
+  const listen = [['com', 'commentateur'], ['cons', 'consultant']].flatMap(([who, name]) => [
+    ...(synth ? [voiceItem(`Voix du ${name}`, who)] : []),
+    { label: `Écouter le ${name}`, onSelect: () => app.speech.preview(who) },
+  ]);
+  const note = !synth ? 'Voix enregistrées du duo' : voices.length ? `${voices.length} voix françaises détectées` : 'Aucune voix française installée : les sous-titres seront affichés';
+  app.menus.show({
+    title: 'Options',
+    subtitle: inMatch && st.voiceMode !== app.speech.mode ? 'La nouvelle voix des commentaires servira au prochain match' : note,
+    items: [
+      vol('Volume du stade', 'stadium'), vol('Volume des effets', 'sfx'), vol('Volume des commentaires', 'voice'), vol('Volume de la musique', 'music'),
+      source, ...listen,
+      choice('Sous-titres', st, 'subtitles', [{ value: true, label: 'Activés' }, { value: false, label: 'Désactivés' }], save),
+      choice('Qualité graphique', st, 'quality', [{ value: 'low', label: 'Basse' }, { value: 'medium', label: 'Moyenne' }, { value: 'high', label: 'Haute' }], (v) => { app.renderer.setQuality(v); save(); }),
+      choice('Aide aux touches', st, 'aide', AIDES, (v) => { app.hud.mode = v; save(); }),
+      { label: 'Manettes', hint: 'Bluetooth, essai, vibrations', onSelect: () => manettesMenu(app, () => optionsMenu(app, back)) },
+      { label: 'Retour', primary: true, onSelect: back },
+    ],
+    onBack: back,
+    className: 'options',
+  }, keep);
+}
+
+export function recordMenu(app) {
+  const rec = app.settings.record;
+  const rows = Object.keys(MODE_NAMES).map((mode) => DIFFICULTY_NAMES.map((d, i) => {
+    const r = rec[`${mode}.${i}`];
+    return `<tr><td>${MODE_NAMES[mode]}</td><td>${d}</td><td>${r ? r.v : 0}</td><td>${r ? r.n : 0}</td><td>${r ? r.d : 0}</td></tr>`;
+  }).join('')).join('');
+  app.menus.show({
+    title: 'Bilan',
+    html: `<table class="record"><tr><th>Mode</th><th>Difficulté</th><th>Victoires</th><th>Nuls</th><th>Défaites</th></tr>${rows}</table><p class="tips">En face à face, le bilan est celui du joueur 1.</p>`,
+    items: [
+      { label: 'Retour', primary: true, onSelect: () => mainMenu(app) },
+      { label: 'Effacer le bilan', onSelect: () => { app.settings.record = {}; saveSettings(app.settings); recordMenu(app); } },
+    ],
+    onBack: () => mainMenu(app),
+    className: 'record',
+  });
+}
+
+export function pauseMenu(app, note = '') {
+  const self = () => pauseMenu(app);
+  const two = app.match && app.match.seats.length > 1;
+  app.menus.show({
+    title: 'Pause',
+    subtitle: note || `${TEAMS[0].name} ${app.match.score[0]} - ${app.match.score[1]} ${TEAMS[1].name}`,
+    html: keyTable(app, two ? app.input.sources : [app.input.dernier]),
+    items: [
+      { label: 'Reprendre', primary: true, onSelect: () => app.resume() },
+      { label: 'Commandes', onSelect: () => (two ? controlsMenu(app, app.mode, true, self) : commandsMenu(app, self)) },
+      { label: 'Options', onSelect: () => optionsMenu(app, self) },
+      { label: 'Recommencer', onSelect: () => app.restart() },
+      { label: 'Quitter', onSelect: () => app.quit() },
+    ],
+    onBack: () => app.resume(),
+    className: 'pause', padChange: () => {},
+  });
+}
+
+export function endMenu(app, html) {
+  app.menus.show({
+    html,
+    items: [
+      { label: 'Revanche', primary: true, onSelect: () => app.restart() },
+      { label: 'Menu principal', onSelect: () => app.quit() },
+    ],
+    onBack: () => app.quit(),
+    className: 'end',
+  });
+}

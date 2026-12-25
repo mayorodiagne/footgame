@@ -1,0 +1,71 @@
+{
+ "marge": 0.25,
+ "sons": {
+  "fond": {
+   "duree": 40.5,
+   "db": -22.0,
+   "boucle": 40
+  },
+  "tension": {
+   "duree": 26.5,
+   "db": -18.0,
+   "boucle": 26
+  },
+  "but_1": {
+   "duree": 10.5,
+   "db": -12.9
+  },
+  "but_2": {
+   "duree": 10.5,
+   "db": -13.2
+  },
+  "oh_1": {
+   "duree": 4.2,
+   "db": -14.4
+  },
+  "oh_2": {
+   "duree": 4.2,
+   "db": -14.1
+  },
+  "oh_3": {
+   "duree": 4.2,
+   "db": -14.7
+  },
+  "huees": {
+   "duree": 5.6,
+   "db": -15.0
+  },
+  "sifflets": {
+   "duree": 5.6,
+   "db": -16.0
+  },
+  "mains": {
+   "duree": 5.4,
+   "db": -17.1
+  },
+  "chant_sen_1": {
+   "duree": 17.052,
+   "db": -17.0,
+   "boucle": 16.5517
+  },
+  "chant_sen_2": {
+   "duree": 17.643,
+   "db": -17.1,
+   "boucle": 17.1429
+  },
+  "chant_fra_1": {
+   "duree": 17.643,
+   "db": -17.0,
+   "boucle": 17.1429
+  },
+  "chant_fra_2": {
+   "duree": 17.052,
+   "db": -17.0,
+   "boucle": 16.5517
+  },
+  "ole": {
+   "duree": 2.4,
+   "db": -16.2
+  }
+ }
+}

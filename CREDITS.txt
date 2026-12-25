@@ -1,0 +1,8 @@
+LIONS & COQS : ressources et auteurs. Jeu familial, gratuit, sans but commercial, sans lien avec une fédération, un joueur ou un éditeur.
+
+- Three.js r188, three.js authors, licence MIT (vendor/THREE-LICENSE.txt).
+- Personnages et public : Microsoft Rocketbox, licence MIT (assets/perso/LICENSE-Rocketbox.md), modifiés. Les visages sont fictifs.
+- Marche, course, arrêt : The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Version glTF de rancidmilk. Ne pas revendre ces mouvements seuls.
+- Passes, tirs, tacles, gardien, joies : Mocap_Pack_05_Soccer par Anderson Rohr, convertis et coupés.
+- Sons du stade : freesound.org, CC0 : 612131 (felix.blume), 494362 (Sandermotions), 829456 (itmightgetloud), 113698 et 39733 (huubjeroen), 424354 (neilraouf), 189823 (blaukreuz), 580301 (elise_admina), 353418 (ckater), 324756 (FlatHill).
+- Voix des commentateurs et chœurs : synthèse vocale Qwen3-TTS.

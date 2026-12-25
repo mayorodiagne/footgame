@@ -1,0 +1,328 @@
+// Joueurs articulés procéduraux : une géométrie instanciée par segment du corps
+// (une quinzaine d'appels de dessin pour les 23 acteurs) et animations calculées.
+import * as THREE from '../../vendor/three.module.js';
+import { AnimationMachine } from './anim.js';
+import { TEAMS, REF_KIT, buildSquad } from '../sim/teams.js';
+import { numberTexture, radialTexture } from './textures.js';
+import { N_ACTORS, STRIDE } from './snapshot.js';
+import { chargerEffectif } from './effectif.js';
+import { Humain } from './humain.js';
+
+// Hauteur à l'écran (pixels) à partir de laquelle un personnage passe au niveau de détail supérieur.
+const SEUILS = [420, 130];
+
+function capsule(r, len, y) {
+  const g = new THREE.CapsuleGeometry(r, len, 2, 7);
+  g.translate(0, y, 0);
+  return g;
+}
+
+function box(w, h, d, x = 0, y = 0, z = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return g;
+}
+
+export class PlayerRenderer {
+  constructor(scene) {
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    const mat = () => new THREE.MeshLambertMaterial();
+    const torsoGeo = new THREE.CylinderGeometry(0.2, 0.15, 0.52, 9, 1);
+    torsoGeo.scale(0.72, 1, 1.12);
+    torsoGeo.translate(0, 0.28, 0);
+    const shoulders = new THREE.SphereGeometry(0.2, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+    shoulders.scale(0.72, 0.45, 1.12);
+    shoulders.translate(0, 0.53, 0);
+    const pelvis = new THREE.CylinderGeometry(0.15, 0.165, 0.2, 9);
+    pelvis.scale(0.8, 1, 1.1);
+    const head = new THREE.SphereGeometry(0.125, 12, 9);
+    head.scale(1, 1.12, 0.95);
+    const nose = box(0.04, 0.04, 0.035, 0.125, -0.005, 0);
+    const afro = new THREE.SphereGeometry(0.17, 12, 9);
+    afro.translate(-0.015, 0.07, 0);
+    const cap0 = new THREE.SphereGeometry(0.129, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    cap0.scale(1, 1.14, 0.97);
+    const cap1 = new THREE.SphereGeometry(0.14, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.46);
+    cap1.scale(1.03, 1.16, 1); cap1.translate(-0.006, 0.004, 0);
+    const locks = mergeGeometries([cap1.clone(), box(0.09, 0.2, 0.22, -0.1, -0.02, 0)]);
+    const mid = mergeGeometries([cap1.clone(), box(0.1, 0.13, 0.25, -0.07, 0.01, 0)]);
+
+    const make = (geo, count = N_ACTORS) => {
+      const im = new THREE.InstancedMesh(geo, mat(), count);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      this.group.add(im);
+      return im;
+    };
+    this.parts = {
+      pelvis: make(pelvis), torso: make(torsoGeo), yoke: make(shoulders),
+      stripe: make(box(0.012, 0.055, 0.3, 0.138, 0.42, 0)),
+      band: make(box(0.014, 0.4, 0.035, 0.132, 0.24, 0.13)),
+      collar: make(box(0.11, 0.035, 0.14, 0, 0.575, 0)),
+      head: make(head), nose: make(nose),
+      upperL: make(capsule(0.058, 0.2, -0.13)), upperR: make(capsule(0.058, 0.2, -0.13)),
+      foreL: make(capsule(0.042, 0.2, -0.13)), foreR: make(capsule(0.042, 0.2, -0.13)),
+      handL: make(new THREE.SphereGeometry(0.05, 7, 5)), handR: make(new THREE.SphereGeometry(0.05, 7, 5)),
+      shortL: make(capsule(0.09, 0.14, -0.12)), shortR: make(capsule(0.09, 0.14, -0.12)),
+      thighL: make(capsule(0.066, 0.3, -0.24)), thighR: make(capsule(0.066, 0.3, -0.24)),
+      shinL: make(capsule(0.056, 0.3, -0.22)), shinR: make(capsule(0.056, 0.3, -0.22)),
+      cuffL: make(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 8)), cuffR: make(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 8)),
+      bootL: make(box(0.24, 0.085, 0.11, 0.05, 0, 0)), bootR: make(box(0.24, 0.085, 0.11, 0.05, 0, 0)),
+    };
+    this.hair = [make(cap0), make(cap1), make(afro), make(locks), make(mid)];
+    this.hairStyle = new Int8Array(N_ACTORS);
+    this.height = new Float32Array(N_ACTORS);
+    this.facingPrev = new Float32Array(N_ACTORS);
+
+    this.numbers = [];
+    const numGeo = new THREE.PlaneGeometry(0.22, 0.22);
+    numGeo.rotateY(-Math.PI / 2);
+    for (let i = 0; i < 22; i++) {
+      const mesh = new THREE.Mesh(numGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+      mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.numbers.push(mesh);
+    }
+    this.card = new THREE.Mesh(box(0.012, 0.13, 0.09), new THREE.MeshBasicMaterial({ color: 0xffd400 }));
+    this.card.matrixAutoUpdate = false;
+    this.card.visible = false;
+    this.group.add(this.card);
+
+    // Ombres portées simples (quatre en nocturne, comme sous des projecteurs).
+    const shadowTex = radialTexture('rgba(0,0,0,0.55)', 'rgba(0,0,0,0)');
+    const sg = new THREE.PlaneGeometry(1, 1);
+    sg.rotateX(-Math.PI / 2);
+    this.shadows = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }), N_ACTORS * 4);
+    this.shadows.frustumCulled = false;
+    this.shadows.renderOrder = 1;
+    this.group.add(this.shadows);
+    this.night = false;
+
+    this.m = {
+      root: new THREE.Matrix4(), a: new THREE.Matrix4(), b: new THREE.Matrix4(), c: new THREE.Matrix4(),
+      torso: new THREE.Matrix4(), t: new THREE.Matrix4(), zero: new THREE.Matrix4().makeScale(0, 0, 0),
+    };
+    this.v = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.s = new THREE.Vector3(1, 1, 1);
+    this.e = new THREE.Euler();
+    this.anim = new AnimationMachine(N_ACTORS);
+    this.pose = null;            // pose de l'acteur en cours de dessin
+    this.time = 0;
+    this.setTeams();
+    // Chargés à part : le match s'affiche sans les attendre, avec les figurines en attendant.
+    this.humains = null;
+    this.detail = true;          // faux en qualité basse : les figurines suffisent
+    this.camera = null; this.pixels = 1080;
+    this.arrives = false;        // vrai quand de nouveaux objets attendent d'être envoyés à la carte graphique
+    this.humainsPrets = chargerEffectif().then((effectif) => {
+      this.effectif = effectif;
+      this.humains = effectif.fiches.map((f) => {
+        const h = new Humain(effectif, f);
+        this.group.add(h.root);
+        return h;
+      });
+      this.arrives = true;
+      return true;
+    }).catch((e) => { console.warn(`Personnages détaillés indisponibles : ${e.message}`); return false; });
+  }
+
+  // Niveau de détail d'après la taille à l'écran, avec une marge pour ne pas hésiter entre deux.
+  niveau(h, x, z) {
+    const c = this.camera;
+    if (!c) return 0;
+    const d = Math.hypot(c.position.x - x, c.position.y - 1, c.position.z - z);
+    const haut = 1.8 * this.pixels / (2 * d * Math.tan(c.fov * Math.PI / 360));
+    const marge = (n) => (h.niveau <= n ? 0.9 : 1.1);
+    return haut > SEUILS[0] * marge(0) ? 0 : haut > SEUILS[1] * marge(1) ? 1 : 2;
+  }
+
+  setTeams() {
+    const color = new THREE.Color();
+    const p = this.parts;
+    const squads = [buildSquad(0), buildSquad(1)];
+    for (let i = 0; i < N_ACTORS; i++) {
+      const ref = i === 22;
+      const team = i < 11 ? 0 : 1;
+      const data = ref ? null : squads[team][i % 11];
+      const keeper = !ref && i % 11 === 0;
+      const kit = ref ? REF_KIT : keeper ? TEAMS[team].gkKit : TEAMS[team].kit;
+      const skin = ref ? 0xb98565 : data.look.skin;
+      const hair = ref ? 0x241a12 : data.look.hair;
+      this.hairStyle[i] = ref ? 1 : data.look.hairStyle;
+      this.height[i] = ref ? 1.82 : data.look.height;
+      const set = (mesh, c) => mesh.setColorAt(i, color.set(c));
+      set(p.pelvis, kit.shorts); set(p.torso, kit.shirt); set(p.yoke, kit.shirt);
+      set(p.stripe, kit.trim); set(p.band, kit.trim3); set(p.collar, kit.trim2);
+      set(p.head, skin); set(p.nose, skin);
+      set(p.upperL, kit.shirt); set(p.upperR, kit.shirt);
+      set(p.foreL, keeper ? kit.shirt : skin); set(p.foreR, keeper ? kit.shirt : skin);
+      set(p.handL, keeper ? 0xf5f5f5 : skin); set(p.handR, keeper ? 0xf5f5f5 : skin);
+      set(p.shortL, kit.shorts); set(p.shortR, kit.shorts);
+      set(p.thighL, skin); set(p.thighR, skin);
+      set(p.shinL, kit.socks); set(p.shinR, kit.socks);
+      set(p.cuffL, kit.trim); set(p.cuffR, kit.trim);
+      const boot = [0x111111, 0xe8e8e8, 0xd8ff2a, 0xff3d6e][(i * 7) % 4];
+      set(p.bootL, boot); set(p.bootR, boot);
+      for (const h of this.hair) h.setColorAt(i, color.set(hair));
+      if (!ref) {
+        const num = this.numbers[i];
+        if (num.material.map) num.material.map.dispose();
+        num.material.map = numberTexture(data.number, kit.number);
+        num.material.needsUpdate = true;
+      }
+    }
+    for (const mesh of [...Object.values(p), ...this.hair]) mesh.instanceColor.needsUpdate = true;
+  }
+
+  setPart(mesh, i, parent, x, y, z, rx, ry, rz, out, sx = 1, sy = 1, sz = 1) {
+    const t = this.m.t;
+    this.e.set(rx, ry, rz, 'YXZ');
+    this.q.setFromEuler(this.e);
+    this.v.set(x, y, z);
+    this.s.set(sx, sy, sz);
+    t.compose(this.v, this.q, this.s);
+    out.multiplyMatrices(parent, t);
+    if (mesh) mesh.setMatrixAt(i, out);
+    return out;
+  }
+
+  limb(i, root, side, leg) {
+    const s = this.pose, p = this.parts, M = this.m;
+    const L = side < 0;
+    if (leg) {
+      const hip = L ? s.hipL : s.hipR, hipX = L ? s.hipLX : s.hipRX, knee = L ? s.kneeL : s.kneeR;
+      const th = this.setPart(L ? p.thighL : p.thighR, i, root, 0, -0.03, side * 0.105, hipX, 0, hip, M.a);
+      (L ? p.shortL : p.shortR).setMatrixAt(i, th);
+      const sh = this.setPart(null, i, th, 0, -0.45, 0, 0, 0, knee, M.b);
+      (L ? p.shinL : p.shinR).setMatrixAt(i, sh);
+      this.setPart(L ? p.cuffL : p.cuffR, i, sh, 0, -0.045, 0, 0, 0, 0, M.c);
+      this.setPart(L ? p.bootL : p.bootR, i, sh, 0.02, -0.435, 0, 0, 0, -knee * 0.25 - hip * 0.25, M.c);
+    } else {
+      const sw = L ? s.shL : s.shR, out = L ? s.shLX : s.shRX, el = L ? s.elL : s.elR;
+      // Lever le bras de côté : rotation autour de l'axe avant.
+      const up = this.setPart(L ? p.upperL : p.upperR, i, M.torso, 0, 0.5, side * 0.235, -out, 0, sw, M.a);
+      const fo = this.setPart(L ? p.foreL : p.foreR, i, up, 0, -0.29, 0, 0, 0, el, M.b);
+      const gk = i % 11 === 0 && i < 22 ? 1.55 : 1;
+      const hand = this.setPart(L ? p.handL : p.handR, i, fo, 0, -0.28, 0, 0, 0, 0, M.c, gk, gk, gk);
+      if (i === 22 && !L && this.card.visible) this.card.matrix.multiplyMatrices(hand, this.cardOffset);
+    }
+  }
+
+  update(frame, dt) {
+    this.time += dt;
+    this.anim.tick(dt);
+    const p = this.parts, M = this.m;
+
+    if (!this.cardOffset) {
+      this.cardOffset = new THREE.Matrix4().makeTranslation(0, -0.08, 0);
+      this.cardMain = new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(0.13, 0.02, 0);
+    }
+    const refK = 22 * STRIDE;
+    // Le carton reste dans la main tant que le bras de l'arbitre n'est pas redescendu.
+    const signal = frame[refK + 9] > 0.5;
+    if (signal) this.carteVue = frame[refK + 8];
+    this.card.visible = this.carteVue > 0 && (signal || (this.humains?.[22]?.carton ?? 0) > 0.4);
+    if (this.card.visible) this.card.material.color.set(this.carteVue > 1 ? 0xe4122b : 0xffd400);
+    else this.carteVue = 0;
+    let sh = 0;
+    for (let i = 0; i < N_ACTORS; i++) {
+      const k = i * STRIDE;
+      const x = frame[k], z = frame[k + 1];
+      const humain = this.humains && this.detail ? this.humains[i] : null;
+      if (this.humains) this.humains[i].root.visible = !!humain && frame[k + 13] >= 0.5;
+      if (frame[k + 13] < 0.5) {
+        for (const key in p) p[key].setMatrixAt(i, M.zero);
+        for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, M.zero);
+        if (i < 22) this.numbers[i].visible = false;
+        for (let j = 0; j < 4; j++) this.shadows.setMatrixAt(sh++, M.zero);
+        continue;
+      }
+      const actor = this.anim.update(i, frame, k, dt);
+      const s = this.pose = actor.pose, facing = actor.facing;
+      if (i === 22 && frame[k + 9] > 0.5) { s.shR = frame[k + 8] > 0 ? 3.0 : 1.55; s.elR = 0.05; }
+      if (humain) {
+        humain.eclairer(this.night);
+        humain.detailler(this.niveau(humain, x, z));
+        humain.update(frame, k, i, actor, dt);
+        for (const key in p) p[key].setMatrixAt(i, M.zero);
+        for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, M.zero);
+        if (i < 22) this.numbers[i].visible = false;
+        else if (this.card.visible) this.card.matrix.multiplyMatrices(humain.bones[humain.idx['L Hand']].matrixWorld, this.cardMain);
+        // L'ombre portée suffit ; reste un contact sombre sous les pieds.
+        this.q.identity();
+        this.v.set(x, 0.012, z); this.s.set(0.85, 1, 0.7);
+        const couche = Math.abs(s.pitch) + Math.abs(s.roll) > 0.6;
+        this.shadows.setMatrixAt(sh++, couche ? M.zero : M.t.compose(this.v, this.q, this.s));
+        for (let j = 1; j < 4; j++) this.shadows.setMatrixAt(sh++, M.zero);
+        continue;
+      }
+      const sc = this.height[i] / 1.83;
+      this.e.set(s.roll, -facing + s.yaw, s.pitch, 'YXZ');
+      this.q.setFromEuler(this.e);
+      this.v.set(x, s.y * sc, z);
+      this.s.set(sc, sc, sc);
+      const root = M.root.compose(this.v, this.q, this.s);
+      p.pelvis.setMatrixAt(i, root);
+      this.setPart(p.torso, i, root, 0, 0.06, 0, 0, s.twist, -s.lean, M.torso);
+      p.yoke.setMatrixAt(i, M.torso);
+      p.stripe.setMatrixAt(i, M.torso);
+      p.band.setMatrixAt(i, M.torso);
+      p.collar.setMatrixAt(i, M.torso);
+      const head = this.setPart(p.head, i, M.torso, 0.01, 0.73, 0, 0, -s.twist * 0.6, -s.nod + s.lean * 0.6, M.a);
+      p.nose.setMatrixAt(i, head);
+      const style = this.hairStyle[i];
+      for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, h === style ? head : M.zero);
+      if (i < 22) {
+        const num = this.numbers[i];
+        num.visible = true;
+        this.setPart(null, i, M.torso, -0.157, 0.31, 0, 0, 0, 0.02, num.matrix);
+        num.matrixWorldNeedsUpdate = true;
+      }
+      this.limb(i, root, -1, true); this.limb(i, root, 1, true);
+      this.limb(i, root, -1, false); this.limb(i, root, 1, false);
+
+      // Ombres.
+      const spread = Math.abs(s.pitch) + Math.abs(s.roll) > 0.6 ? 1.7 : 1;
+      for (let j = 0; j < 4; j++) {
+        if (this.night) {
+          const a = Math.PI / 4 + (j * Math.PI) / 2;
+          this.e.set(0, -a, 0, 'YXZ');
+          this.q.setFromEuler(this.e);
+          this.v.set(x + Math.cos(a) * 0.75, 0.012 + j * 0.001, z + Math.sin(a) * 0.75);
+          this.s.set(1.9 * spread, 1, 0.42 * spread);
+          this.shadows.setMatrixAt(sh++, M.t.compose(this.v, this.q, this.s));
+        } else if (j === 0) {
+          this.q.identity();
+          this.v.set(x + 0.18, 0.012, z - 0.1);
+          this.s.set(1.25 * spread, 1, 1.0 * spread);
+          this.shadows.setMatrixAt(sh++, M.t.compose(this.v, this.q, this.s));
+        } else this.shadows.setMatrixAt(sh++, M.zero);
+      }
+    }
+    this.ballonVu = this.humains && this.detail ? this.humains[0].ballonVu || this.humains[11].ballonVu : null;
+    for (const key in p) p[key].instanceMatrix.needsUpdate = true;
+    for (let h = 0; h < 5; h++) this.hair[h].instanceMatrix.needsUpdate = true;
+    this.shadows.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// Fusion minimale de géométries non indexées.
+export function mergeGeometries(list) {
+  const parts = list.map((g) => (g.index ? g.toNonIndexed() : g));
+  let n = 0;
+  for (const g of parts) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  let o = 0;
+  for (const g of parts) {
+    pos.set(g.attributes.position.array, o * 3);
+    nor.set(g.attributes.normal.array, o * 3);
+    if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
+    o += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return out;
+}
