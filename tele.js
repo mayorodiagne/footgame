@@ -13,6 +13,13 @@
     };
     return essai(1);
   };
+  var img = HTMLImageElement.prototype, src = Object.getOwnPropertyDescriptor(img, 'src'), decoder = img.decode;
+  Object.defineProperty(img, 'src', { configurable: true, enumerable: true, get: src.get, set: function (v) {
+    var im = this, u = String(v);
+    if (!/\/assets\/.+\.(jpg|png)$/.test(u)) { src.set.call(im, v); return; }
+    im.enAttente = window.fetch(u).then(function (r) { if (!r.ok) throw r.status; return r.blob(); }).then(function (b) { src.set.call(im, URL.createObjectURL(b)); }, function () { src.set.call(im, u); });
+  } });
+  img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
   var CLE = 'lions-et-coqs.tele', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.0.0';
