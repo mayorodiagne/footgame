@@ -22,7 +22,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.1.0';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.2.0';
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
   function app() { return window.__game && window.__game.app; }
@@ -125,7 +125,7 @@
   fixer(document, 'hidden', function () { return false; }); fixer(document, 'visibilityState', function () { return 'visible'; });
   function verifier() { var n = T.images; setTimeout(function () { var a = app(); if (a && T.images - n < 3) { T.absent = true; a.input.lostFocus(); } }, 1000); }
   document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); verifier(); }, true);
-  window.addEventListener('blur', function (e) { if (e.target !== window) return; e.stopImmediatePropagation(); var a = app(); if (a) a.input.clear(); verifier(); }, true);
+  window.addEventListener('blur', function (e) { if (e.target !== window) return; e.stopImmediatePropagation(); var a = app(); if (a) { if (performance.now() - dernierPad < 800 && a.state === 'play') a.pause(); else a.input.clear(); } verifier(); }, true);
 
   // ---------- Écran tactile annoncé à tort par la télé : pas de boutons à l'écran.
   fixer(navigator, 'maxTouchPoints', function () { return 0; });
@@ -157,6 +157,7 @@
     var t = performance.now(); if (t - lueA < 4) return liste;
     lueA = t; liste = [];
     try { Array.prototype.forEach.call(brutes(), function (g) { if (g && g.connected !== false) liste.push(normale(g)); }); } catch (e) { /* accès refusé */ }
+    liste.forEach(function (g) { for (var k = 0; k < g.buttons.length; k++) if (g.buttons[k].pressed) T.bouton = k; });
     if (liste.some(function (g) { return g.buttons.some(function (b) { return b.pressed; }) || Math.abs(g.axes[0]) > 0.4 || Math.abs(g.axes[1]) > 0.4; })) dernierPad = t;
     return liste;
   }
@@ -166,7 +167,8 @@
   function envoyer(type, code, repete) { relais = true; try { window.dispatchEvent(new KeyboardEvent(type, { code: code, key: code, repeat: repete, bubbles: true, cancelable: true })); } finally { relais = false; } }
   function touche(e) {
     if (relais) return;
-    var code = TOUCHES[e.keyCode]; if (!code) return;
+    if (e.type === 'keydown') T.touche = e.keyCode + (e.key && e.key !== 'Unidentified' ? ' ' + e.key : '');
+    var code = TOUCHES[e.keyCode]; if (!code) { if (!/^(Key|Digit|Shift|Space|Tab|Numpad|F\d|Semicolon)/.test(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
     e.preventDefault(); e.stopImmediatePropagation(); son();
     var n = e.keyCode, b = bas[n];
     if (e.type === 'keyup') { if (b) b.fin = setTimeout(function () { clearTimeout(b.attente); delete bas[n]; if (b.partie) envoyer('keyup', code, false); else if (!touchee()) { partir(n, code, b); setTimeout(function () { envoyer('keyup', code, false); }, 60); } }, 45); return; }
@@ -204,9 +206,10 @@
   function image(t) {
     requestAnimationFrame(image); T.images++; manettes();
     if (liste.length && t - dernierPad < 100) son();
+    var r3 = liste.some(function (g) { return g.buttons[11] && g.buttons[11].pressed; }); if (r3 && !T.r3) { envoyer('keydown', 'Escape', false); envoyer('keyup', 'Escape', false); } T.r3 = r3;
     if (T.absent) { T.absent = false; var a = app(); if (a) a.audio.unlock(); }
     mesurer(t);
-    var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : bouton Start de la manette, ou Retour de la télécommande', 7); }
+    var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : Start, ou un clic sur le stick droit, ou Retour sur la télécommande', 8); }
     if (t - dernier > 1000) { dernier = t; if (q.get('fps') === '1') afficher(); }
   }
   function puce(a) { if (!T.gpu && a) { var gl = a.renderer.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); T.gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 60); } return T.gpu || ''; }
@@ -214,7 +217,7 @@
     if (!info) { info = document.createElement('div'); info.id = 'tele-info'; document.body.appendChild(info); }
     var a = app(), p = PALIERS[T.niveau], g = manettes()[0];
     info.textContent = Math.round(T.fps) + ' images/s · image ' + T.niveau + ' (' + p.q + (p.d ? ', joueurs détaillés' : '') + ', ' + Math.round(p.r * 100) + ' %)' + (T.essai ? ' · réglage' : T.manuel ? ' · à la main' : '')
-      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · calcul ' + (T.calcul || 0).toFixed(0) + ' ms' + (T.demi ? ' · une image sur deux' : '') + ' · pelouse ' + (T.pelouse || '-') + ' · manette ' + (g ? (g.id || '?').slice(0, 30) + ' [' + (g.origine || g.mapping) + ']' : 'aucune') + ' · ' + puce(a) + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
+      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · calcul ' + (T.calcul || 0).toFixed(0) + ' ms' + (T.demi ? ' · une image sur deux' : '') + ' · pelouse ' + (T.pelouse || '-') + ' · manette ' + (g ? (g.id || '?').slice(0, 30) + ' [' + (g.origine || g.mapping) + ']' : 'aucune') + ' · dernier bouton ' + (T.bouton === undefined ? '-' : (['A', 'B', 'X', 'Y', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'stick gauche', 'stick droit', 'haut', 'bas', 'gauche', 'droite', 'Home'][T.bouton] || T.bouton)) + ' · dernière touche ' + (T.touche || '-') + ' · ' + puce(a) + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
   }
   requestAnimationFrame(image);
 })();
