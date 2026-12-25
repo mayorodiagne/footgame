@@ -22,7 +22,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.0.0';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.1.0';
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
   function app() { return window.__game && window.__game.app; }
@@ -37,43 +37,89 @@
   ];
   var memo = lire(CLE) || {};
   if (memo.niveau >= 0 && memo.niveau < PALIERS.length) { T.niveau = memo.niveau; T.essai = false; }
-  var reg = lire(REGLAGES) || {}; reg.quality = PALIERS[T.niveau].q; ecrire(REGLAGES, reg);      // le jeu démarre déjà léger
+  var reg = lire(REGLAGES) || {}; reg.quality = PALIERS[T.niveau].q;
+  if (!memo.v && reg.manettes) reg.manettes.profils = {};      // réglage fait avant que la manette soit remise au bon format
+  ecrire(REGLAGES, reg);      // le jeu démarre déjà léger
   fixer(window, 'devicePixelRatio', function () { return PALIERS[T.niveau].r; });
   function palier(n) {
     var a = app(), p; if (!a || n < 0 || n >= PALIERS.length) return;
     T.niveau = n; p = PALIERS[n];
-    a.renderer.setQuality(p.q); a.renderer.players.detail = p.d; a.settings.quality = p.q; a.renderer.resize();
+    a.renderer.setQuality(p.q); a.renderer.players.detail = p.d;
+    // Personnages détaillés non affichés : inutile de recalculer leurs squelettes à chaque image.
+    (a.renderer.players.humains || []).forEach(function (h) { if (p.d) { if (h.root.dort) { delete h.root.updateMatrixWorld; h.root.dort = false; h.root.updateMatrixWorld(true); } } else { h.root.dort = true; h.root.updateMatrixWorld = function () {}; } }); a.settings.quality = p.q; a.renderer.resize();
     T.trace.push([Math.round(performance.now() / 1000), n]); depuis = performance.now(); compte = 0; debut = 0;
   }
-  var depuis = 0, debut = 0, compte = 0, plafond = 60, montee = true, lents = 0, premier = 0;
+  var depuis = 0, debut = 0, compte = 0, travail = 0, plafond = 60, montee = true, premier = 0;
+  // Temps de calcul du jeu à chaque image : il dit s'il reste de la marge, ce que les images par seconde ne disent pas.
+  function chronometrer(a) { var f = a.frame; a.frame = function (n) { var d = performance.now(); f.call(a, n); travail += performance.now() - d; }; }
   function mesurer(t) {
     var a = app(); if (!a) return;
-    if (!T.pret) { T.pret = true; palier(T.niveau); return; }
+    if (!T.pret) { T.pret = true; chronometrer(a); pelouse(a); palier(T.niveau); return; }
     if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; }      // choisi à la main dans les options
     if (t - depuis < 1500) return;                                                                              // laisser passer la préparation des images
-    if (!debut) { debut = t; compte = 0; return; }
+    if (!debut) { debut = t; compte = 0; travail = 0; return; }
     compte++;
     var duree = t - debut; if (duree < 2000) return;
-    T.fps = compte * 1000 / duree; debut = t; compte = 0;
+    T.fps = compte * 1000 / duree; T.calcul = travail / compte; debut = t; compte = 0; travail = 0;
+    if (a.renderer.players.humains && !T.gens) { T.gens = true; if (!T.manuel) { palier(T.niveau); return; } }      // chargés après le jeu
     if (T.manuel) return;
     var jeu = a.state === 'play', n = T.niveau;
     if (T.essai && !jeu) {
       if (montee) {
-        if (T.fps >= plafond * 0.82) { T.bon = n; if (n < PALIERS.length - 1) palier(n + 1); else fini(); return; }
+        if (T.fps >= plafond * 0.9) {
+          T.bon = n;
+          // Les joueurs détaillés doublent le calcul, et un match en demande plus que le menu : il faut de la marge.
+          if (n < PALIERS.length - 1 && T.calcul < (n < 2 ? 11 : n < 4 ? 6 : 4)) palier(n + 1); else fini();
+          return;
+        }
         if (T.bon !== undefined) { palier(T.bon); return fini(); }
         montee = false; premier = T.fps; if (n > 0) palier(n - 1); else fini();
         return;
       }
       if (T.fps >= 45) return fini();                                                      // plus léger, mais deux fois plus fluide
       if (n > 0) { palier(n - 1); return; }
-      if (premier > 26 && T.fps < 33) { plafond = 30; montee = true; T.bon = 2; palier(3); return; }      // la télé est limitée à 30 images/s : autant remonter
+      if (premier > 26 && T.fps < 33) { plafond = 30; montee = true; T.bon = 2; palier(2); return; }      // la télé est limitée à 30 images/s : autant remonter
       return fini();
     }
-    // En match : un palier de moins si l'image reste lente deux mesures de suite ; jamais de changement vers le haut.
-    lents = jeu && T.fps < plafond * 0.62 ? lents + 1 : 0;
-    if (lents >= 2 && n > 0) { lents = 0; palier(Math.max(0, n - (T.fps < plafond * 0.4 ? 2 : 1))); fini(); }
+    // En match : dès que l'image ralentit, un palier de moins ; jamais de changement vers le haut. Au plus bas, 30 images régulières valent mieux que 40 irrégulières.
+    if (jeu && !T.demi && T.fps < plafond * 0.75) {
+      if (n > 0) palier(T.fps < plafond * 0.45 ? Math.max(0, Math.min(n - 2, 2)) : n - 1); else if (T.fps < 50 && plafond === 60) T.demi = true;
+      fini();
+    }
   }
   function fini() { T.essai = false; memo.niveau = T.niveau; memo.v = VERSION; ecrire(CLE, memo); }
+
+  // ---------- Pelouse : le jeu la calcule brin par brin à chaque image, plus de la moitié du dessin. Ici elle est peinte une fois dans une image.
+  var TROIS = null; import('./vendor/three.module.js').then(function (m) { TROIS = m; }, function () {});
+  function pelouse(a) {
+    var P = a.renderer.stadium.pitch, vrai = a.renderer.stadium.pitchMat, R = a.renderer.renderer;
+    if (!TROIS) { setTimeout(function () { pelouse(a); }, 200); return; }
+    try {
+      var g = P.geometry; g.computeBoundingBox(); var L = g.boundingBox.max.x, H = g.boundingBox.max.y, l = Math.min(3072, R.capabilities.maxTextureSize), h = Math.round(l * H / L);
+      var cam = new TROIS.OrthographicCamera(-L, L, H, -H, 1, 100); cam.position.set(0, 0, 40); cam.updateMatrixWorld(); // plan non tourné : x et y du terrain
+      var peindre = new TROIS.MeshBasicMaterial();
+      peindre.onBeforeCompile = function (s) {
+        vrai.onBeforeCompile(s);
+        s.vertexShader = s.vertexShader.replace('vSol = (modelMatrix * vec4(position, 1.0)).xyz;', 'vSol = vec3(position.x, 0.0, -position.y);');
+        s.fragmentShader = s.fragmentShader.replace('distance(cameraPosition, vSol)', '34.0').replace('normalize(cameraPosition.xz - p)', 'vec2(0.0, 1.0)').replace('diffuseColor.rgb = pelouse();', 'diffuseColor.rgb = sqrt(max(pelouse(), 0.0));');
+      };
+      var u = vrai.userData.uniformes, mouille = u.mouille.value; u.mouille.value = 0;
+      var cible = new TROIS.WebGLRenderTarget(l, h, { depthBuffer: false, generateMipmaps: true, minFilter: TROIS.LinearMipmapLinearFilter, magFilter: TROIS.LinearFilter, anisotropy: 4 });
+      var scene = new TROIS.Scene(); scene.add(new TROIS.Mesh(g, peindre));
+      R.setRenderTarget(cible); R.render(scene, cam); R.setRenderTarget(null); u.mouille.value = mouille; peindre.dispose();
+      var m = new TROIS.MeshLambertMaterial({ map: cible.texture });
+      m.onBeforeCompile = function (s) {
+        s.uniforms.mouille = u.mouille;
+        s.fragmentShader = 'uniform float mouille;\n' + s.fragmentShader.replace('#include <map_fragment>', 'vec3 peinte = texture2D(map, vMapUv).rgb; diffuseColor.rgb = peinte * peinte * mix(1.0, 0.72, mouille);');
+      };
+      P.material = m; T.pelouse = l + 'x' + h;
+    } catch (e) { T.pelouse = 'non : ' + e.message; R.setRenderTarget(null); }
+  }
+  // Pas de lissage des bords : il coûte cher sur une puce de télé. À la demande, une image sur deux pour rester régulier.
+  var contexte = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, o) { return contexte.call(this, type, /webgl/.test(type) ? Object.assign({}, o, { antialias: false }) : o); };
+  var raf = window.requestAnimationFrame.bind(window), derniere = 0;
+  window.requestAnimationFrame = function (f) { return raf(function suite(t) { if (T.demi && t - derniere < 25 && t !== derniere) { raf(suite); return; } derniere = t; f(t); }); };
 
   // ---------- Page « cachée » : des TV le disent à tort, et le jeu se mettait en pause sans son.
   fixer(document, 'hidden', function () { return false; }); fixer(document, 'visibilityState', function () { return 'visible'; });
@@ -87,20 +133,51 @@
 
   // ---------- Télécommande : la TV n'envoie que des numéros. OK valide et passe le ballon.
   var TOUCHES = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown', 13: 'KeyK', 8: 'Escape', 27: 'Escape', 461: 'Escape', 10009: 'Escape', 166: 'Escape', 19: 'Escape', 179: 'Escape', 415: 'Escape', 10252: 'Escape', 427: 'KeyL', 33: 'KeyL', 428: 'Semicolon', 34: 'Semicolon' };
-  var RETOUR = { 8: 1, 27: 1, 461: 1, 10009: 1, 166: 1 }, bas = {}, relais = false, bord = -1e9;
-  function manettes() { try { return Array.prototype.filter.call(navigator.getGamepads(), function (g) { return g && g.connected !== false; }); } catch (e) { return []; } }
-  function touchee() { return manettes().some(function (g) { return g.buttons.some(function (b) { return b.pressed; }) || g.axes.slice(0, 2).some(function (x) { return Math.abs(x) > 0.5; }); }); }
+  var RETOUR = { 8: 1, 27: 1, 461: 1, 10009: 1, 166: 1 }, bas = {}, relais = false;
+  // Manette remise au format standard, comme dans Hudson Heat : la télé numérote ses boutons autrement (Android ou vieux modèles USB).
+  var brutes = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : function () { return []; }, ANDROID = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14], PC = [2, 1, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11];
+  var faites = [], lueA = -1, liste = [], dernierPad = -1e9;
+  function normale(g) {
+    if (g.mapping === 'standard') return g;
+    var f = faites[g.index], k, b;
+    if (!f || f.id !== g.id) { f = faites[g.index] = { id: g.id, index: g.index, mapping: 'standard', connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: [], repos: Array.prototype.slice.call(g.axes) }; for (k = 0; k < 17; k++) f.buttons.push({ pressed: false, touched: false, value: 0 }); }
+    var plan = g.buttons.length >= 15 ? ANDROID : PC, x = g.axes, met = function (n, v) { b = f.buttons[n]; b.value = v; b.pressed = b.touched = v > 0.3; };
+    for (k = 0; k < 12; k++) { b = g.buttons[plan[k]]; met(k, b ? b.value || (b.pressed ? 1 : 0) : 0); }
+    var cx = 0, cy = 0;
+    if (x.length === 10) { var n = Math.round((x[9] + 1) * 3.5), a = n * Math.PI / 4; if (n >= 0 && n <= 7) { cx = Math.round(Math.sin(a)); cy = Math.round(-Math.cos(a)); } } else if (x.length >= 8) { cx = x[6]; cy = x[7]; }
+    if (g.buttons.length >= 19) { cx = cx || (g.buttons[18] && g.buttons[18].pressed ? 1 : 0) - (g.buttons[17] && g.buttons[17].pressed ? 1 : 0); }
+    met(12, cy < -0.5 ? 1 : 0); met(13, cy > 0.5 ? 1 : 0); met(14, cx < -0.5 ? 1 : 0); met(15, cx > 0.5 ? 1 : 0);
+    var gach = f.repos[2] < -0.8 && f.repos[5] < -0.8;                                     // axes 2 et 5 au repos à -1 : ce sont les gâchettes
+    f.axes[0] = x[0] || 0; f.axes[1] = x[1] || 0; f.axes[2] = (gach ? x[3] : x[2]) || 0; f.axes[3] = (gach ? x[4] : x.length === 6 || x.length === 8 || x.length === 10 ? x[5] : x[3]) || 0;
+    if (gach) { met(6, Math.max(f.buttons[6].value, (x[2] + 1) / 2)); met(7, Math.max(f.buttons[7].value, (x[5] + 1) / 2)); }
+    f.timestamp = g.timestamp; f.vibrationActuator = g.vibrationActuator; f.origine = (g.mapping || 'inconnue') + ' ' + g.buttons.length + 'b' + x.length + 'a';
+    return f;
+  }
+  function manettes() {
+    var t = performance.now(); if (t - lueA < 4) return liste;
+    lueA = t; liste = [];
+    try { Array.prototype.forEach.call(brutes(), function (g) { if (g && g.connected !== false) liste.push(normale(g)); }); } catch (e) { /* accès refusé */ }
+    if (liste.some(function (g) { return g.buttons.some(function (b) { return b.pressed; }) || Math.abs(g.axes[0]) > 0.4 || Math.abs(g.axes[1]) > 0.4; })) dernierPad = t;
+    return liste;
+  }
+  try { Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: function () { var L = [null, null, null, null]; manettes().forEach(function (g) { L[g.index] = g; }); return L; } }); } catch (e) { /* lecture directe */ }
+  // La télé envoie aussi une touche de télécommande pour chaque bouton de la manette : cette copie est ignorée.
+  function touchee() { manettes(); return performance.now() - dernierPad < 1200; }
   function envoyer(type, code, repete) { relais = true; try { window.dispatchEvent(new KeyboardEvent(type, { code: code, key: code, repeat: repete, bubbles: true, cancelable: true })); } finally { relais = false; } }
   function touche(e) {
     if (relais) return;
     var code = TOUCHES[e.keyCode]; if (!code) return;
     e.preventDefault(); e.stopImmediatePropagation(); son();
-    var b = bas[e.keyCode], t = performance.now();
-    if (e.type === 'keyup') { if (b) b.fin = setTimeout(function () { delete bas[e.keyCode]; envoyer('keyup', code, false); }, 45); return; }
-    if (b) { clearTimeout(b.fin); envoyer('keydown', code, true); return; }                                   // rafale de la télécommande : la touche est restée tenue
-    if (t - bord < 200 || touchee()) return;                                                                  // copie d'un bouton de la manette
-    var a = app(); if (RETOUR[e.keyCode] && a && a.state === 'menu' && a.menus.spec && !a.menus.spec.onBack) { quitter(a); return; }
-    bas[e.keyCode] = {}; envoyer('keydown', code, false);
+    var n = e.keyCode, b = bas[n];
+    if (e.type === 'keyup') { if (b) b.fin = setTimeout(function () { clearTimeout(b.attente); delete bas[n]; if (b.partie) envoyer('keyup', code, false); else if (!touchee()) { partir(n, code, b); setTimeout(function () { envoyer('keyup', code, false); }, 60); } }, 45); return; }
+    if (b) { clearTimeout(b.fin); if (b.partie) envoyer('keydown', code, true); return; }                    // rafale de la télécommande : la touche est restée tenue
+    if (touchee()) return;
+    b = bas[n] = { partie: false };
+    if (manettes().length) b.attente = setTimeout(function () { if (touchee()) delete bas[n]; else partir(n, code, b); }, 90); else partir(n, code, b);
+  }
+  function partir(n, code, b) {
+    var a = app(); if (RETOUR[n] && a && a.state === 'menu' && a.menus.spec && !a.menus.spec.onBack) { quitter(a); return; }
+    b.partie = true; envoyer('keydown', code, false);
   }
   window.addEventListener('keydown', touche, true); window.addEventListener('keyup', touche, true);
   function quitter(a) { window.close(); setTimeout(function () { a.avis('Pour quitter le jeu, appuyez sur la touche Accueil de la télécommande.', 5); }, 500); }
@@ -125,17 +202,19 @@
   // ---------- Chaque image
   var info = null, dernier = 0;
   function image(t) {
-    requestAnimationFrame(image); T.images++;
-    if (touchee()) { bord = t; son(); }
+    requestAnimationFrame(image); T.images++; manettes();
+    if (liste.length && t - dernierPad < 100) son();
     if (T.absent) { T.absent = false; var a = app(); if (a) a.audio.unlock(); }
     mesurer(t);
+    var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : bouton Start de la manette, ou Retour de la télécommande', 7); }
     if (t - dernier > 1000) { dernier = t; if (q.get('fps') === '1') afficher(); }
   }
+  function puce(a) { if (!T.gpu && a) { var gl = a.renderer.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); T.gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 60); } return T.gpu || ''; }
   function afficher() {
     if (!info) { info = document.createElement('div'); info.id = 'tele-info'; document.body.appendChild(info); }
     var a = app(), p = PALIERS[T.niveau], g = manettes()[0];
     info.textContent = Math.round(T.fps) + ' images/s · image ' + T.niveau + ' (' + p.q + (p.d ? ', joueurs détaillés' : '') + ', ' + Math.round(p.r * 100) + ' %)' + (T.essai ? ' · réglage' : T.manuel ? ' · à la main' : '')
-      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · manette ' + (g ? (g.id || '?').slice(0, 40) + ' [' + (g.mapping || 'inconnue') + ', ' + g.buttons.length + ' boutons]' : 'aucune') + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
+      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · calcul ' + (T.calcul || 0).toFixed(0) + ' ms' + (T.demi ? ' · une image sur deux' : '') + ' · pelouse ' + (T.pelouse || '-') + ' · manette ' + (g ? (g.id || '?').slice(0, 30) + ' [' + (g.origine || g.mapping) + ']' : 'aucune') + ' · ' + puce(a) + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
   }
   requestAnimationFrame(image);
 })();
