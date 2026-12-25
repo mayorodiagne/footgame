@@ -3,6 +3,16 @@
 // ?fps=1 affiche les images par seconde, le palier d'image, la manette et l'état du son.
 (function () {
   'use strict';
+  // Hébergé en ligne, un fichier peut manquer un instant (erreur 5xx) : on le redemande, jusqu'à quatre fois, au lieu de jouer sans lui.
+  var demander = window.fetch.bind(window);
+  window.fetch = function (u, o) {
+    if (o && o.method && o.method !== 'GET') return demander(u, o);
+    var essai = function (n) {
+      var encore = function (f) { return n < 4 && !(o && o.signal && o.signal.aborted) ? new Promise(function (ok) { setTimeout(ok, 300 * n * n); }).then(function () { return essai(n + 1); }) : f(); };
+      return demander(u, o).then(function (r) { return r.status >= 500 || r.status === 429 ? encore(function () { return r; }) : r; }, function (e) { return encore(function () { throw e; }); });
+    };
+    return essai(1);
+  };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
   var CLE = 'lions-et-coqs.tele', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.0.0';
