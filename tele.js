@@ -15,7 +15,7 @@
   };
   // Sur la télé, les images des joueurs et du public sont prises en plus petit (dossier assets-tv) : 260 Mo de mémoire graphique
   // au lieu de 100, c'est plus que ce que certaines télés acceptent, et l'écran reste noir sans un mot.
-  var leger = false, depart = window.__depart || { leger: 0, reussi: function () {} };
+  var leger = false, depart = window.__depart || { leger: 0, reussi: function () {}, echoue: function () {}, montrer: function () {} };
   function chercher(u) { return leger ? window.fetch(u.replace('/assets/', '/assets-tv/')).then(function (r) { return r.ok ? r : window.fetch(u); }) : window.fetch(u); }
   var img = HTMLImageElement.prototype, src = Object.getOwnPropertyDescriptor(img, 'src'), decoder = img.decode;
   Object.defineProperty(img, 'src', { configurable: true, enumerable: true, get: src.get, set: function (v) {
@@ -30,7 +30,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.4.1';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.5.0';
   leger = true;
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
@@ -69,7 +69,7 @@
   // Une affiche est prête, la première comprise : ses personnages prennent le palier en cours.
   window.addEventListener('footgame:affiche', function () { if (!T.pret) return; if (T.manuel) squelettes(app(), true); else palier(T.niveau); });
   // Temps de calcul du jeu à chaque image : il dit s'il reste de la marge, ce que les images par seconde ne disent pas.
-  function chronometrer(a) { var f = a.frame; a.frame = function (n) { var d = performance.now(); f.call(a, n); travail += performance.now() - d; }; }
+  function chronometrer(a) { var f = a.frame; a.frame = function (n) { var d = performance.now(); f.call(a, n); travail += performance.now() - d; surveiller(d); }; }
   function mesurer(t) {
     var a = app(); if (!a) return;
     if (!T.pret) { T.pret = true; chronometrer(a); pelouse(a); palier(T.niveau); return; }
@@ -123,7 +123,8 @@
       var u = vrai.userData.uniformes, mouille = u.mouille.value; u.mouille.value = 0;
       var cible = new TROIS.WebGLRenderTarget(l, h, { depthBuffer: false, generateMipmaps: true, minFilter: TROIS.LinearMipmapLinearFilter, magFilter: TROIS.LinearFilter, anisotropy: 4 });
       var scene = new TROIS.Scene(); scene.add(new TROIS.Mesh(g, peindre));
-      R.setRenderTarget(cible); R.render(scene, cam); R.setRenderTarget(null); u.mouille.value = mouille; peindre.dispose();
+      var peinte = function () { var m = u.mouille.value; u.mouille.value = 0; R.setRenderTarget(cible); R.render(scene, cam); R.setRenderTarget(null); u.mouille.value = m; peindre.dispose(); };
+      peinte(); u.mouille.value = mouille; window.addEventListener('footgame:image', function () { try { peinte(); T.repeinte = (T.repeinte || 0) + 1; } catch (e) { P.material = vrai; } });      // image rendue par la télé : tout ce qui était peint est perdu
       var m = new TROIS.MeshLambertMaterial({ map: cible.texture });
       m.onBeforeCompile = function (s) {
         s.uniforms.mouille = u.mouille;
@@ -136,13 +137,74 @@
   // La planche du public réserve 130 Mo rien que pour lisser ses bords : la télé s'en passe.
   if (window.WebGL2RenderingContext) { var tampon = WebGL2RenderingContext.prototype.renderbufferStorageMultisample; WebGL2RenderingContext.prototype.renderbufferStorageMultisample = function (c, n, f, l, h) { return tampon.call(this, c, 0, f, l, h); }; }
   var contexte = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (type, o) { return contexte.call(this, type, /webgl/.test(type) ? Object.assign({}, o, { antialias: false }) : o); };
+  HTMLCanvasElement.prototype.getContext = function (type, o) {
+    if (!/webgl/.test(type)) return contexte.call(this, type, o);
+    var g = contexte.call(this, type, Object.assign({}, o, { antialias: false }));
+    if (this.id === 'game' && toile !== this) { toile = this; if (g) this.addEventListener('webglcontextlost', function () { if (!libere && !confie()) { T.perdu = true; T.enVue = performance.now() - vueA < 1000; rouvrir(true); } }); else setTimeout(refusee, 0); }
+    return g;
+  };
   var raf = window.requestAnimationFrame.bind(window), derniere = 0;
-  window.requestAnimationFrame = function (f) { return raf(function suite(t) { if (T.demi && t - derniere < 25 && t !== derniere) { raf(suite); return; } derniere = t; f(t); }); };
+  window.requestAnimationFrame = function (f) { return raf(function suite(t) { if (libere) return; if (T.demi && t - derniere < 25 && t !== derniere) { raf(suite); return; } derniere = t; f(t); }); };
+
+  // ---------- Mémoire de la télé. Une page quittée doit rendre son image et son son ; une image reprise par la télé ne revient
+  // jamais bien (pelouse et public perdus) : on rouvre alors le jeu, avec l'écran de chargement, au lieu de rester sur du noir.
+  var toile = null, libere = false, IMAGE = 'footgame.image', cachee = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+  // À partir de footgame-v8, le jeu sait rendre et reprendre son image sans perdre le match : la couche télé lui laisse la main, et ne fait que repeindre la pelouse.
+  function confie() { var a = app(); return !!(a && a.veille); }
+  function vraimentCachee() { try { return cachee.get.call(document); } catch (e) { return false; } }
+  function liberer() {
+    if (libere) return; libere = true; T.libere = true;
+    try { if (T.ctx && T.ctx.state !== 'closed') T.ctx.close(); } catch (e) { /* déjà fermé */ }
+    try { if (lecteur) { lecteur.pause(); lecteur.removeAttribute('src'); lecteur.load(); } } catch (e) { /* rien */ }
+    try { var x = app().renderer.renderer.getContext().getExtension('WEBGL_lose_context'); if (x) x.loseContext(); toile.width = toile.height = 1; } catch (e) { /* image déjà perdue */ }
+  }
+  // Rouvre le jeu dès que la page est à l'écran. Trois fois de suite en trois minutes : on s'arrête et on le dit.
+  function rouvrir(perte) {
+    if (T.rouvre) return; T.rouvre = true;
+    raf(function () {
+      var s = {}, t = Date.now(); try { s = JSON.parse(sessionStorage.getItem(IMAGE)) || {}; } catch (e) { /* rien */ }
+      if (!s.t || t - s.t > 180000) s = { n: 0 }; s.n++; s.t = t; try { sessionStorage.setItem(IMAGE, JSON.stringify(s)); } catch (e) { /* rien */ }
+      if (perte && T.enVue) depart.echoue();      // perdue en plein jeu : le suivant démarre plus léger. Perdue en arrière-plan : rien à alléger
+      libere = true; try { if (T.ctx) T.ctx.close(); } catch (e) { /* rien */ }
+      if (s.n > 3) { depart.montrer('La télé n’a plus de mémoire pour l’image. Débranchez-la une minute, puis rouvrez Footgame.', true); return; }
+      depart.montrer(perte ? 'La télé a coupé l’image. Le jeu redémarre…' : 'Le jeu redémarre…', false); setTimeout(function () { location.reload(); }, 400);
+    });
+  }
+  // La télé refuse de donner une image : l'ancienne page n'a peut-être pas fini de rendre la sienne, on redemande un peu plus tard.
+  function refusee() { T.refus = true; depart.montrer('La télé prépare l’image…', false); setTimeout(function () { rouvrir(false); }, 2500); }
+  window.addEventListener('pagehide', function () { if (!confie()) liberer(); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted && libere) location.reload(); });
+  // Longtemps en arrière-plan : on rend la mémoire, et le jeu se rouvre au retour.
+  // Plus aucune image depuis trente secondes : la page n'est plus à l'écran. Si la télé la dit cachée mais l'affiche encore (cela arrive),
+  // on attend cinq minutes sans aucune touche, pour ne jamais couper une partie en pause.
+  var absence = 0; T.attente = [30000, 300000];
+  function partie() { if (confie()) return; if (!absence) absence = performance.now(); clearTimeout(partie.t); partie.t = setTimeout(function () {
+    if (!absence || libere) return; var n = performance.now();
+    if (n - vueA > 5000) { liberer(); raf(function () { location.reload(); }); return; }                      // la prochaine image sera celle du retour
+    if (!vraimentCachee()) { absence = 0; return; }
+    if (n - Math.max(absence, dernierPad, derniereTouche) > T.attente[1]) { liberer(); retour(); } else partie();
+  }, T.attente[0]); }
+  function retour() { ['visibilitychange', 'focus', 'keydown', 'gamepadconnected'].forEach(function (n) { window.addEventListener(n, function () { if (n !== 'visibilitychange' || !vraimentCachee()) location.reload(); }, true); });
+    setInterval(function () { lueA = -1; manettes(); if (performance.now() - dernierPad < 1000) location.reload(); }, 400); }
+  // Image noire sans que la télé le dise : on relit quelques points juste après le dessin, au retour d'une absence et de temps en temps au menu.
+  var vueA = 0, derniereTouche = 0, noires = 0, controle = 0;
+  function noire() {
+    var g = toile && app().renderer.renderer.getContext(); if (!g || g.isContextLost()) return false;
+    var p = new Uint8Array(4), k, w = g.drawingBufferWidth, h = g.drawingBufferHeight;
+    var avant = g.getParameter(g.READ_FRAMEBUFFER_BINDING), claire = false; g.bindFramebuffer(g.READ_FRAMEBUFFER, null);
+    for (k = 1; k < 12 && !claire; k++) { g.readPixels(Math.floor(w * k / 12), Math.floor(h * (k * 5 % 12) / 12), 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); claire = p[0] + p[1] + p[2] > 12; }
+    g.bindFramebuffer(g.READ_FRAMEBUFFER, avant); return !claire;
+  }
+  function surveiller(n) {
+    var trou = n - vueA; if (!vueA) controle = n + 8000; if (vueA && trou > 5000) { absence = 0; clearTimeout(partie.t); controle = n + 1200; noires = 0; }
+    vueA = n; if (n < controle || libere || confie()) return;
+    controle = n + (app().state === 'play' ? 60000 : 20000);
+    if (noire()) { controle = n + 900; if (++noires >= 4) { T.noire = T.enVue = true; rouvrir(true); } } else noires = 0;
+  }
 
   // ---------- Page « cachée » : des TV le disent à tort, et le jeu se mettait en pause sans son.
   fixer(document, 'hidden', function () { return false; }); fixer(document, 'visibilityState', function () { return 'visible'; });
-  function verifier() { var n = T.images; setTimeout(function () { var a = app(); if (a && T.images - n < 3) { T.absent = true; a.input.lostFocus(); } }, 1000); }
+  function verifier() { var n = T.images; setTimeout(function () { var a = app(); if (a && T.images - n < 3) { T.absent = true; a.input.lostFocus(); if (!absence) partie(); } }, 1000); if (vraimentCachee()) partie(); else { absence = 0; clearTimeout(partie.t); } }
   document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); verifier(); }, true);
   window.addEventListener('blur', function (e) { if (e.target !== window) return; e.stopImmediatePropagation(); var a = app(); if (a) { if (performance.now() - dernierPad < 800 && a.state === 'play') a.pause(); else a.input.clear(); } verifier(); }, true);
 
@@ -191,6 +253,7 @@
   function envoyer(type, code, repete) { relais = true; try { window.dispatchEvent(new KeyboardEvent(type, { code: code, key: code, repeat: repete, bubbles: true, cancelable: true })); } finally { relais = false; } }
   function touche(e) {
     if (relais) return;
+    derniereTouche = performance.now();
     if (e.type === 'keydown') T.touche = e.keyCode + (e.key && e.key !== 'Unidentified' ? ' ' + e.key : '');
     var code = TOUCHES[e.keyCode]; if (!code) { if (!/^(Key|Digit|Shift|Space|Tab|Numpad|F\d|Semicolon)/.test(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
     e.preventDefault(); e.stopImmediatePropagation(); son();
@@ -234,8 +297,11 @@
     if (T.absent) { T.absent = false; var a = app(); if (a) a.audio.unlock(); }
     mesurer(t);
     var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : Start, ou un clic sur le stick droit, ou Retour sur la télécommande', 8); }
-    if (t - dernier > 1000) { dernier = t; if (q.get('fps') === '1') afficher(); }
+    if (t - dernier > 1000) { dernier = t; if (q.get('fps') === '1') afficher(); if (x) signer(x.state === 'pause'); }
   }
+  // En pause, une petite ligne en bas dit la version et l'image choisie : de quoi répondre à « quelle image avez-vous ? » sans adresse spéciale.
+  var signe = null;
+  function signer(oui) { if (!signe) { if (!oui) return; signe = document.createElement('div'); signe.id = 'tele-signe'; document.body.appendChild(signe); } signe.hidden = !oui; if (oui) signe.textContent = VERSION + ' · image ' + T.niveau + ' sur 6' + (T.manuel ? ', à la main' : '') + ' · ' + Math.round(T.fps) + ' images/s'; }
   function puce(a) { if (!T.gpu && a) { var gl = a.renderer.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); T.gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 60); } return T.gpu || ''; }
   function afficher() {
     if (!info) { info = document.createElement('div'); info.id = 'tele-info'; document.body.appendChild(info); }
