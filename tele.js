@@ -30,7 +30,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.4.0';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.4.1';
   leger = true;
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
@@ -153,6 +153,11 @@
   // ---------- Télécommande : la TV n'envoie que des numéros. OK valide et passe le ballon.
   var TOUCHES = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown', 13: 'KeyK', 8: 'Escape', 27: 'Escape', 461: 'Escape', 10009: 'Escape', 166: 'Escape', 19: 'Escape', 179: 'Escape', 415: 'Escape', 10252: 'Escape', 427: 'KeyL', 33: 'KeyL', 428: 'Semicolon', 34: 'Semicolon' };
   var RETOUR = { 8: 1, 27: 1, 461: 1, 10009: 1, 166: 1 }, bas = {}, relais = false;
+  // Sur la Hisense, le bouton X ouvre le menu de la télé avant même que le jeu le voie, et une page ne peut pas l'empêcher.
+  // Le jeu ne s'en sert donc plus : centre, lob et tacle glissé passent sur L2 ; protéger et défendre de face, sur un clic du stick gauche.
+  // Les aides à l'écran lisent la même table et changent avec elle. Un réglage guidé qui utilisait X suit la même règle.
+  import('./js/input/manettes.js').then(function (m) { m.ORIGINE.lob.b = 6; m.ORIGINE.l2.b = 10; T.sansX = true; });
+  (function () { var r = lire(REGLAGES), P = r && r.manettes && r.manettes.profils, change = false; for (var id in P || {}) { var p = P[id]; if (p && p.lob && p.lob.b === 2) { p.lob = { b: 6 }; p.l2 = { b: 10 }; change = true; } } if (change) ecrire(REGLAGES, r); })();
   // Manette remise au format standard, comme dans Hudson Heat : la télé numérote ses boutons autrement (Android ou vieux modèles USB).
   var brutes = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : function () { return []; }, ANDROID = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14], PC = [2, 1, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11];
   var faites = [], lueA = -1, liste = [], dernierPad = -1e9;
