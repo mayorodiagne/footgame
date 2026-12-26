@@ -2,8 +2,8 @@
   --bg: rgba(8, 14, 28, 0.86);
   --line: rgba(255, 255, 255, 0.14);
   --gold: #ffd400;
-  --green: #0f9d4f;
-  --blue: #2a56d8;
+  --camp0: #0f9d4f;             /* couleurs des deux équipes, posées par js/tv/hud.js */
+  --camp1: #2a56d8;
   --red: #e31b23;
   --font: "Avenir Next", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   --cond: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", var(--font);
@@ -129,8 +129,8 @@ body.touching #avis { right: 64px; }
 .seance td i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--red); vertical-align: -1px; }
 .seance td i.ok { background: #46e38a; }
 .stats .bars { display: flex; justify-content: center; height: 4px; margin-top: 2px; background: rgba(255, 255, 255, 0.07); }
-.stats .bars i:first-child { background: var(--green); margin-left: auto; }
-.stats .bars i:last-child { background: var(--blue); margin-right: auto; }
+.stats .bars i:first-child { background: var(--camp0); margin-left: auto; }
+.stats .bars i:last-child { background: var(--camp1); margin-right: auto; }
 .motm { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 8px; padding: 8px; background: var(--bg); border-radius: 10px; border: 1px solid var(--gold); width: min(620px, 94vw); }
 .motm small { text-transform: uppercase; letter-spacing: 0.12em; color: var(--gold); }
 .motm b { display: flex; gap: 10px; align-items: center; font-size: 21px; }
@@ -144,8 +144,6 @@ body.touching #avis { right: 64px; }
 .menu.main .panel { margin: auto 0; width: min(440px, 100%); background: transparent; border: 0; box-shadow: none; }
 .panel h1 { font-family: var(--cond); font-size: 34px; text-transform: uppercase; letter-spacing: 0.05em; }
 .menu.main h1 { font-size: clamp(38px, 6vw, 62px); font-weight: 900; font-style: italic; line-height: 1.05; }
-.menu.main h1 .lions { color: #23c46a; }
-.menu.main h1 .coqs { color: #5a86ff; }
 .menu.main h1 em { color: var(--gold); }
 .panel .sub { opacity: 0.75; margin: 2px 0 14px; }
 .items { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
@@ -161,6 +159,24 @@ body.touching #avis { right: 64px; }
 .row .value { min-width: 120px; text-align: center; font-weight: 500; }
 .row input[type=range] { width: 160px; accent-color: var(--gold); }
 .row.slider .value { min-width: 56px; }
+/* Le choix des équipes : deux grandes cartes, lisibles de loin et au doigt. */
+.menu.equipes .panel { width: min(760px, 100%); }
+.menu.equipes h1 { text-align: center; }
+.menu .row.carte { position: relative; gap: 14px; padding: 30px 8px 10px; border-width: 4px; border-radius: 14px; background: linear-gradient(100deg, rgba(11, 18, 36, 0.3), rgba(11, 18, 36, 0.88) 70%) border-box, var(--c) border-box; cursor: default; transform: none; }
+.menu .row.carte.focus { border-color: var(--gold); }
+.menu .row.carte .qui { position: absolute; top: 6px; left: 16px; font: 700 15px var(--cond); text-transform: uppercase; letter-spacing: 0.08em; }
+.menu .row.carte .qui small { margin-left: 10px; font-size: 13px; text-transform: none; letter-spacing: 0; opacity: 0.75; }
+.menu .row.carte > b { flex: none; display: grid; place-items: center; width: 58px; height: 84px; border-radius: 10px; background: rgba(255, 255, 255, 0.1); font-size: 30px; cursor: pointer; }
+.menu .row.carte > b:hover { background: rgba(255, 255, 255, 0.22); }
+.menu .row.carte .blason { flex: none; height: 92px; }
+.menu .row.carte .maillot { flex: none; height: 92px; font-family: var(--cond); }
+.menu .row.carte .quoi { flex: 1; min-width: 0; }
+.menu .row.carte .value { display: block; text-align: left; font: 900 38px/1.1 var(--cond); }
+.menu .row.carte .vedettes { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; font: 600 18px var(--cond); }
+.menu .row.carte .vedettes i { font-style: normal; font-weight: 800; color: var(--gold); }
+.menu .row.carte .pret { position: absolute; top: -10px; right: 14px; padding: 3px 14px; border-radius: 6px; background: var(--gold); color: #10131c; font: 900 italic 22px var(--cond); }
+.menu.equipes .items { gap: 8px; }
+.menu.equipes .items > .row:not(.carte) { justify-content: center; }
 .footer { margin-top: 14px; font-size: 12px; opacity: 0.55; }
 .content { margin-bottom: 6px; }
 table.keys, table.record { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -300,10 +316,29 @@ body.touching #hint div { white-space: normal; text-align: center; text-wrap: ba
   #aide > div { font-size: 11px; padding: 5px 8px; gap: 2px; }
 }
 
+/* Téléphone, ou télé dont la page est petite et agrandie : les cartes d'équipe se tassent, tout reste visible. */
+@media (max-width: 720px), (max-height: 640px) {
+  .menu .row.carte { gap: 8px; padding: 23px 5px 6px; border-width: 3px; }
+  .menu .row.carte .qui { top: 3px; left: 12px; font-size: 12.5px; }
+  .menu .row.carte .qui small { font-size: 11.5px; }
+  .menu .row.carte > b { width: 48px; height: 58px; font-size: 24px; }
+  .menu .row.carte .blason, .menu .row.carte .maillot { height: 58px; }
+  .menu .row.carte .value { font-size: 26px; }
+  .menu .row.carte .vedettes { gap: 0 10px; margin-top: 1px; font-size: 14px; }
+  .menu.equipes .items { gap: 6px; }
+  .menu.equipes .panel { padding: 12px 14px; }
+  .menu.equipes h1 { font-size: 24px; }
+}
+@media (max-height: 640px) { .menu.equipes .footer { display: none; } }
+@media (max-height: 350px) { .menu.equipes h1 { display: none; } .menu.equipes .items { margin-top: 0; } }
+
 /* Écran étroit : le nom du réglage passe au-dessus, les quatre curseurs ont la même place. */
 @media (max-width: 480px) {
   .row.slider { flex-wrap: wrap; row-gap: 3px; }
   .row.slider .label, .row.slider .choice { width: 100%; }
+  .menu .row.carte .maillot { display: none; }
+  .menu .row.carte .value { font-size: 23px; }
+  .menu .row.carte > b { width: 42px; }
   .row.slider input[type=range] { flex: 1; width: auto; min-width: 0; }
 }
 

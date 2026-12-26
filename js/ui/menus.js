@@ -1,4 +1,12 @@
 // Écrans de menu : navigation complète au clavier, à la souris et à la manette.
+export const ORDRES = {
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right', Enter: 'ok', NumpadEnter: 'ok', Space: 'ok', KeyF: 'ok', KeyK: 'ok',
+  Escape: 'back', Backspace: 'back',
+};
+const RAFALE = 350, FIN = 900;    // écran gardé : un doigt qui tapote depuis l'écran d'avant ne change rien par erreur, une seconde au plus (ms)
+const BOUGE = 6;                // une souris effleurée ne prend pas la main au clavier (pixels)
+
 export class Menus {
   constructor(root) {
     this.root = root;
@@ -12,6 +20,8 @@ export class Menus {
   show(spec, keepIndex = false) {
     const previous = keepIndex ? this.index : 0;
     this.spec = spec;
+    this.tape = this.ouvert = performance.now();
+    this.trajet = 0;
     this.root.className = `menu ${spec.className || ''}`;
     this.root.hidden = false;
     this.root.innerHTML = '';
@@ -40,13 +50,17 @@ export class Menus {
     list.appendChild(row);
     const rec = { el: row, item };
     this.render(rec);
-    row.addEventListener('mouseenter', () => this.focus(i));
+    // Une souris posée là quand l'écran s'ouvre ne prend pas la main : il faut qu'elle bouge.
+    row.addEventListener('mousemove', (e) => { this.trajet += Math.abs(e.movementX) + Math.abs(e.movementY); if (this.index !== i && this.trajet > BOUGE) this.focus(i); });
     row.addEventListener('click', (e) => {
+      const t = performance.now(), rafale = this.spec.garde && e.detail > 0 && t - this.tape < RAFALE && t - this.ouvert < FIN;
+      this.tape = rafale ? t : -1e9;
+      if (rafale) return;
       this.focus(i);
       const arrow = e.target.closest('[data-dir]');
       if (arrow) this.change(rec, +arrow.dataset.dir);
       else if (item.type === 'choice') this.change(rec, 1);
-      else if (item.type !== 'slider') this.activate(rec);
+      else if (item.type !== 'slider' && item.type !== 'carte') this.activate(rec);
     });
     row.addEventListener('input', (e) => {
       if (item.type === 'slider') { item.value = +e.target.value / 100; item.onChange(item.value); this.updateValue(rec); }
@@ -56,6 +70,7 @@ export class Menus {
 
   render(rec) {
     const item = rec.item;
+    if (item.type === 'carte') { rec.el.innerHTML = item.rendre(rec.el); return; }
     if (item.type === 'choice') {
       rec.el.innerHTML = `<span class="label">${item.label}</span><span class="choice"><b data-dir="-1">◀</b><span class="value"></span><b data-dir="1">▶</b></span>`;
     } else if (item.type === 'slider') {
@@ -98,8 +113,9 @@ export class Menus {
       const next = item.options[(i + dir + item.options.length) % item.options.length];
       item.value = next.value;
       item.onChange(item.value);
-    } else return;
-    if (rec.el.isConnected) this.updateValue(rec);
+    } else if (item.type === 'carte') item.onChange(dir);
+    else return;
+    if (rec.el.isConnected && item.type !== 'carte') this.updateValue(rec);
     this.onMove && this.onMove();
   }
 
@@ -112,6 +128,7 @@ export class Menus {
   nav(action) {
     if (!this.spec) return false;
     const rec = this.rows[this.index];
+    this.trajet = 0;
     if (action === 'up') { this.focus(this.index - 1); this.onMove && this.onMove(); }
     else if (action === 'down') { this.focus(this.index + 1); this.onMove && this.onMove(); }
     else if (action === 'left' && rec) this.change(rec, -1);
@@ -123,12 +140,7 @@ export class Menus {
   }
 
   key(code, event) {
-    const map = {
-      ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left',
-      ArrowRight: 'right', KeyD: 'right', Enter: 'ok', NumpadEnter: 'ok', Space: 'ok', KeyF: 'ok', KeyK: 'ok',
-      Escape: 'back', Backspace: 'back',
-    };
-    let action = map[code];
+    let action = ORDRES[code];
     if (code === 'Tab') action = event.shiftKey ? 'up' : 'down';
     if (!action) return false;
     event.preventDefault();

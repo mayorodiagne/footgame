@@ -159,6 +159,7 @@ export function rejoindreMenu(app, fini, back) {
     // Une manette qui s'éteint rend sa place.
     padChange: (connected, index) => { const i = pris.indexOf(`pad${index}`); if (!connected && i >= 0) { pris.splice(i, 1); montre(); } },
     capte(e) {
+      if (e.repete) return false;
       if (e.type === 'appui') { prend(`pad${e.index}`); return true; }
       if (e.type === 'nav') return true;
       if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Tab') return false;

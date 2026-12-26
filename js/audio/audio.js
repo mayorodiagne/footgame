@@ -2,19 +2,55 @@
 // les bruits de jeu, le sifflet et la musique d'entrée originale.
 import { Rng } from '../core/rng.js';
 import { audioGate } from './gate.js';
-import { chargerSons, decoderSons, Stade } from './stade.js';
+import { chargerChants, chargerCommuns, decoderSons, Stade } from './stade.js';
 
 const MARGE_VOIX = 0.4, CREUX_VOIX = -8;   // quand un commentateur parle : tout baisse, le médium davantage
 
 export class AudioEngine {
-  constructor(volumes) {
+  constructor(volumes, equipes) {
     this.volumes = volumes;
     this.ctx = null;
     this.rng = new Rng(77);
     this.ducked = false;
     this.stade = null;
-    this.paquet = chargerSons().catch(() => null);       // sans ces fichiers, le jeu reste jouable
     this.sfxCount = {};
+    this.tour = 0;
+    this.communs = chargerCommuns().catch(() => null);       // sans ces fichiers, le jeu reste jouable
+    this.equiper(equipes);
+  }
+
+  // Les chants d'une nouvelle affiche ; ceux de la précédente se taisent tout de suite.
+  equiper(equipes) {
+    this.equipes = equipes;
+    this.stade?.equiper({});
+    this.chants = chargerChants(equipes);
+    this.manque = [];
+    this.installer();
+  }
+
+  // Décodés dès que le son est permis ; une affiche choisie entre-temps l'emporte.
+  async installer() {
+    if (!this.ctx) return;
+    const tour = ++this.tour;
+    this.decodes ??= this.communs.then((p) => p && decoderSons(p));
+    const [communs, deux] = await Promise.all([this.decodes, this.chants.then(decoderSons)]).catch(() => []);
+    if (tour !== this.tour) return;
+    if (!communs) { this.communs = null; return; }
+    this.stade ??= new Stade(this.ctx, this.duckGain, communs);
+    this.stade.equiper(deux);
+    this.manque = this.equipes.flatMap((e) => Object.keys(e.chants)).filter((c) => !deux[c]);
+  }
+
+  // Ce qui a manqué est redemandé, sans rien couper ni retarder : un chant s'ajoute à ceux qu'on a.
+  async completer() {
+    if (!this.communs) { this.communs = chargerCommuns().catch(() => null); this.decodes = null; this.equiper(this.equipes); return; }
+    const { chants, manque } = this;
+    if (!manque.length) return;                         // rien ne manque, ou le stade s'installe encore : ce sera au match suivant
+    this.manque = [];
+    const plus = await chargerChants(this.equipes, manque).then(decoderSons).catch(() => ({}));
+    if (chants !== this.chants) return;
+    this.manque = manque.filter((c) => !plus[c]);
+    this.stade.ajouter(plus);
   }
 
   // Doit être appelé depuis une interaction de l'utilisateur.
@@ -48,7 +84,7 @@ export class AudioEngine {
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = this.rng.next() * 2 - 1;
-    this.paquet.then((p) => p && decoderSons(p)).then((sons) => { if (sons) this.stade = new Stade(c, this.duckGain, sons); }, () => {});
+    this.installer();
   }
 
   applyVolumes() {

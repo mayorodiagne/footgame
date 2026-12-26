@@ -3,16 +3,19 @@
 // et ne change plus : jamais de mélange.
 import { SpeechBackend } from './speech.js';
 import { ClipVoices } from './clips.js';
+import { dossiersVoix } from '../equipes.js';
 
 const modeOf = (settings) => (settings.voiceMode === 'synth' ? 'synth' : 'recorded');
 
 export class Voices {
-  constructor(settings) {
+  constructor(settings, equipes) {
     this.settings = settings;
     this.synth = new SpeechBackend(settings.voices);
-    this.clips = new ClipVoices();
+    this.clips = new ClipVoices(dossiersVoix(equipes.map((e) => e.code)));
     this.mode = modeOf(settings);
   }
+
+  equiper(equipes) { this.synth.cancel(); this.clips.equiper(dossiersVoix(equipes.map((e) => e.code))); }
 
   get active() { return this.mode === 'synth' ? this.synth : this.clips; }
 

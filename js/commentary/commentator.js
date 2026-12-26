@@ -3,7 +3,6 @@
 // Ne dépend ni du navigateur ni de la simulation : testable hors écran.
 import { PHRASES, SPEAKERS, NEEDS } from './phrases.js';
 import { observe, describeShot, facts } from './facts.js';
-import { TEAMS } from '../sim/teams.js';
 import { Rng } from '../core/rng.js';
 import { GOAL_FLAGS } from '../sim/rules.js';
 
@@ -15,26 +14,25 @@ export function scoreText(a, b) {
   return `${word(Math.max(a, b))} à ${word(Math.min(a, b))}`;
 }
 
-const TEAM_WORDS = [
-  { e: 'le Sénégal', de_e: 'du Sénégal', a_e: 'au Sénégal', les: 'les Sénégalais', des: 'des Sénégalais', aux: 'aux Sénégalais', adj: 'sénégalais' },
-  { e: 'la France', de_e: 'de la France', a_e: 'à la France', les: 'les Français', des: 'des Français', aux: 'aux Français', adj: 'français' },
-];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 // Pas d'élision devant le h : on dit « de Hernandez ».
-const elide = (name) => (/^[aeiouyàâéèêëîïôû]/i.test(name) ? `d'${name}` : `de ${name}`);
+const elide = (name) => (/^[aeiouyàáâäéèêëíîïóôöúûü]/i.test(name) ? `d'${name}` : `de ${name}`);
 
 export function buildVars(players, { player, other, keeper, team, s0 = 0, s1 = 0, minute }) {
   const v = {};
   const p = player >= 0 ? players[player] : null;
   const q = other >= 0 ? players[other] : null;
   const g = keeper >= 0 ? players[keeper] : null;
-  if (p) { v.j = p.call; v.de_j = elide(p.call); v.pj = `${p.first} ${p.last}`; }
+  if (p) { v.j = p.call; v.de_j = elide(p.call); v.pj = [p.first, p.last].filter(Boolean).join(' '); }
   if (q) { v.j2 = q.call; v.de_j2 = elide(q.call); }
   if (g) { v.g = g.call; v.de_g = elide(g.call); }
   if (team === 0 || team === 1) {
-    const w = TEAM_WORDS[team], a = TEAM_WORDS[1 - team];
+    const [w, a] = [team, 1 - team].map((t) => players[t * 11].equipe.mots);
     Object.assign(v, { e: w.e, E: cap(w.e), de_e: w.de_e, a_e: w.a_e, les: w.les, Les: cap(w.les), des: w.des, aux: w.aux, adj: w.adj, adv: a.e, Adv: cap(a.e), de_adv: a.de_e });
   }
+  // L'affiche se dit toujours dans le même sens : l'équipe qui reçoit d'abord.
+  const dom = players[0].equipe, ext = players[11].equipe;
+  Object.assign(v, { dom: dom.mots.e, a_ext: ext.mots.a_e, nom_dom: dom.nom, nom_ext: ext.nom, surnom_dom: dom.mots.surnom, surnom_ext: ext.mots.surnom });
   v.score = scoreText(s0, s1);
   if (minute !== undefined) v.min = minute === 1 ? '1re' : `${minute}e`;
   return v;
@@ -465,9 +463,10 @@ export class Commentator {
   // Présentation avant le coup d'envoi.
   intro(duration = Infinity) {
     this.introEnd = this.time + duration;
-    this.say('intro', 'com', 60, 3, {}, { seq: -1, type: 'intro' });
-    this.say('intro', 'cons', 55, 9, {}, { seq: -1, type: 'intro' }, 0.3);
-    this.say('intro', 'com', 50, 14, {}, { seq: -1, type: 'intro' }, 0.6);
+    const vars = this.match ? buildVars(this.match.players, { player: -1, other: -1 }) : {};
+    this.say('intro', 'com', 60, 3, vars, { seq: -1, type: 'intro' });
+    this.say('intro', 'cons', 55, 9, vars, { seq: -1, type: 'intro' }, 0.3);
+    this.say('intro', 'com', 50, 14, vars, { seq: -1, type: 'intro' }, 0.6);
     this.anticipateKickoff(['intro', 'kickoff']);
   }
 

@@ -1,7 +1,7 @@
 // Habillage télévisé : score, chronomètre, bandeaux, compositions, statistiques,
 // homme du match, mini-carte, noms et jauges des joueurs contrôlés.
 import { STRIDE, BALL_AT } from '../render/snapshot.js';
-import { TEAMS, ROLE_LABELS, FORMATION } from '../sim/teams.js';
+import { ROLE_LABELS, FORMATION } from '../sim/teams.js';
 import { HALF_L, HALF_W, GOAL_HALF_W, GOAL_H } from '../sim/constants.js';
 import { drawFlag } from '../render/textures.js';
 import { chargePower } from '../sim/control.js';
@@ -12,15 +12,15 @@ import { KEY_LABELS, TOUCH_LABELS } from '../input/input.js';
 import { rappel, situation } from '../ui/touches.js';
 import { NOMS, consigne, resultat } from '../ui/entrainement.js';
 
-const flagTag = (code, cls = 'flag') => {
+const flagTag = (drapeau, cls = 'flag') => {
   const c = document.createElement('canvas');
   c.width = 36; c.height = 24;
-  drawFlag(c.getContext('2d'), code, 0, 0, 36, 24);
+  drawFlag(c.getContext('2d'), drapeau, 0, 0, 36, 24);
   return `<img class="${cls}" alt="" src="${c.toDataURL()}">`;
 };
 
 const fmtClock = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-export const playerName = (p) => `${p.first} ${p.last}`;
+export const playerName = (p) => [p.first, p.last].filter(Boolean).join(' ');
 
 const BASE_MIN = [0, 45, 90, 105, 120];
 const PERIOD_LABELS = ['', '1re MT', '2e MT', 'PROL. 1', 'PROL. 2', 'TIRS AU BUT'];
@@ -29,13 +29,12 @@ const DEBUT = 22;               // aide « au début » : chaque situation est r
 const NOM = 60;      // demi-largeur d'un nom au-dessus d'un joueur (px)
 
 export class Hud {
-  constructor(root) {
-    this.flags = [flagTag('SEN'), flagTag('FRA')];
+  constructor(root, equipes) {
     root.innerHTML = `
       <div id="score" class="box">
-        <span class="team">${this.flags[0]}<b>SEN</b><i class="reds" data-r="0"></i></span>
+        <span class="team"><img class="flag" alt=""><b></b><i class="reds" data-r="0"></i></span>
         <span class="goals"><b data-s="0">0</b><em>-</em><b data-s="1">0</b></span>
-        <span class="team"><i class="reds" data-r="1"></i><b>FRA</b>${this.flags[1]}</span>
+        <span class="team"><i class="reds" data-r="1"></i><b></b><img class="flag" alt=""></span>
         <span class="clock">00:00</span><span class="added"></span><span class="period">1re MT</span>
       </div>
       <div id="shootout" class="box" hidden></div>
@@ -76,6 +75,18 @@ export class Hud {
     this.queue = [];
     this.screen = { x: 0, y: 0 };
     this.seatDevices = [];
+    this.equiper(equipes);
+  }
+
+  equiper(equipes) {
+    this.equipes = equipes;
+    this.flags = equipes.map((e) => flagTag(e.drapeau));
+    this.root.querySelectorAll('#score .team').forEach((el, i) => {
+      el.querySelector('.flag').outerHTML = this.flags[i];
+      el.querySelector('b').textContent = equipes[i].court;
+      // Les barres des statistiques prennent les couleurs des deux camps (css/style.css).
+      document.documentElement.style.setProperty(`--camp${i}`, equipes[i].couleur);
+    });
   }
 
   set(key, el, value) {
@@ -129,7 +140,7 @@ export class Hud {
 
   onEvent(m, e) {
     const p = e.player >= 0 ? m.players[e.player] : null;
-    const team = e.team >= 0 ? TEAMS[e.team] : null;
+    const team = e.team >= 0 ? this.equipes[e.team] : null;
     const card = (color, title) => this.banner(
       `<span class="card ${color}"></span><div><b>${title}</b><span>${this.flags[p.team]} ${playerName(p)} · n° ${p.number}</span></div>`, 3.5, 'lower', 5);
     switch (e.type) {
@@ -145,14 +156,14 @@ export class Hud {
       case 'yellow': card('yellow', 'Carton jaune'); break;
       case 'red': card('red', e.value ? 'Second jaune : expulsion' : 'Carton rouge'); break;
       case 'offside': this.banner(`<div><b>HORS-JEU</b><span>${playerName(p)}</span></div>`, 2.2, 'lower', 3); break;
-      case 'penalty': this.banner(`<div><b>PENALTY</b><span>pour ${team.name}</span></div>`, 2.6, 'lower', 6); break;
+      case 'penalty': this.banner(`<div><b>PENALTY</b><span>pour ${team.nom}</span></div>`, 2.6, 'lower', 6); break;
       case 'foul':
         if (!e.value && p) this.banner(`<div><b>Faute</b><span>${playerName(p)}</span></div>`, 1.6, 'lower small', 1);
         break;
       case 'advantage': this.banner('<div><b>Avantage</b></div>', 1.4, 'lower small', 2); break;
-      case 'corner': this.banner(`<div><b>Corner</b><span>${team.name}</span></div>`, 1.6, 'lower small', 1); break;
+      case 'corner': this.banner(`<div><b>Corner</b><span>${team.nom}</span></div>`, 1.6, 'lower small', 1); break;
       case 'goalkick': this.banner('<div><b>Sortie de but</b></div>', 1.2, 'lower small', 1); break;
-      case 'throwin': this.banner(`<div><b>Touche</b><span>${team.name}</span></div>`, 1.0, 'lower small', 0); break;
+      case 'throwin': this.banner(`<div><b>Touche</b><span>${team.nom}</span></div>`, 1.0, 'lower small', 0); break;
       case 'added':
         this.banner(`<div><b>+${e.value}</b><span>${e.value > 1 ? 'minutes' : 'minute'} de temps additionnel</span></div>`, 2.5, 'lower small', 4);
         break;
@@ -277,7 +288,7 @@ export class Hud {
       const row = (t) => {
         const r = m.so.results[t];
         const n = Math.max(5, r.length);
-        let h = `<div class="so-row">${this.flags[t]}<b>${TEAMS[t].short}</b>`;
+        let h = `<div class="so-row">${this.flags[t]}<b>${this.equipes[t].court}</b>`;
         for (let i = 0; i < n; i++) h += `<i class="${i < r.length ? (r[i] ? 'ok' : 'ko') : ''}"></i>`;
         return `${h}<strong>${m.so.score[t]}</strong></div>`;
       };
@@ -428,9 +439,10 @@ export class Hud {
     for (let i = 0; i < 22; i++) {
       const k = i * STRIDE;
       if (frame[k + 13] < 0.5) continue;
-      g.fillStyle = i < 11 ? '#f4f6f2' : '#4f86ff';
+      const { fond, bord } = this.equipes[i < 11 ? 0 : 1].carte;
+      g.fillStyle = fond;
       g.beginPath(); g.arc(X(frame[k]), Z(frame[k + 1]), 3, 0, Math.PI * 2); g.fill();
-      if (i < 11) { g.strokeStyle = '#0f9d4f'; g.stroke(); }
+      if (bord) { g.strokeStyle = bord; g.stroke(); }
     }
     for (let i = 0; i < m.seats.length; i++) {
       const k = m.seats[i].pid * STRIDE;
@@ -449,7 +461,7 @@ export class Hud {
         const p = m.players[t * 11 + s];
         return `<li><i>${p.number}</i><span>${playerName(p)}</span><em>${ROLE_LABELS[p.role]}</em></li>`;
       }).join('');
-      return `<div class="lineup" style="--c:${TEAMS[t].color}"><h3>${this.flags[t]} ${TEAMS[t].name}<small>4-3-3</small></h3><ul>${rows}</ul></div>`;
+      return `<div class="lineup" style="--c:${this.equipes[t].couleur}"><h3>${this.flags[t]} ${this.equipes[t].nom}<small>4-3-3</small></h3><ul>${rows}</ul></div>`;
     };
     this.overlay(`<div class="lineups">${col(0)}${col(1)}</div><p class="skip">Une touche d'action pour passer</p>`);
   }
@@ -480,7 +492,7 @@ export class Hud {
     let rows = '';
     for (let i = 0; i < n; i++) { const a = cote(0, i), b = cote(1, i); rows += `<tr><th>${a[0]}</th><td>${a[1]}</td><td>${i + 1}</td><td>${b[1]}</td><th>${b[0]}</th></tr>`; }
     return `<div class="stats seance"><h2>${title}</h2>
-      <div class="head"><div>${this.flags[0]}<b>Sénégal</b></div><strong>${score[0]} - ${score[1]}</strong><div><b>France</b>${this.flags[1]}</div></div>
+      <div class="head"><div>${this.flags[0]}<b>${this.equipes[0].nom}</b></div><strong>${score[0]} - ${score[1]}</strong><div><b>${this.equipes[1].nom}</b>${this.flags[1]}</div></div>
       <table>${rows}</table></div>`;
   }
 
@@ -497,7 +509,7 @@ export class Hud {
     const scorers = (t) => m.scorers.filter((s) => s.team === t).map((s) => `${m.players[s.pid].short} ${s.minute}'${s.own ? ' (csc)' : ''}`).join('<br>');
     const so = m.period === 5 ? `<p class="so">Tirs au but : ${m.so.score[0]} - ${m.so.score[1]}</p>` : '';
     return `<div class="stats"><h2>${title}</h2>
-      <div class="head"><div>${this.flags[0]}<b>Sénégal</b></div><strong>${m.score[0]} - ${m.score[1]}</strong><div><b>France</b>${this.flags[1]}</div></div>
+      <div class="head"><div>${this.flags[0]}<b>${this.equipes[0].nom}</b></div><strong>${m.score[0]} - ${m.score[1]}</strong><div><b>${this.equipes[1].nom}</b>${this.flags[1]}</div></div>
       ${so}<div class="scorers"><div>${scorers(0)}</div><div>${scorers(1)}</div></div>
       <table>
         ${line('Possession (%)', poss, 100 - poss, 100)}

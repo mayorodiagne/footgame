@@ -1,4 +1,4 @@
-// Mode télé de LIONS & COQS : télécommande, manette, son et qualité d'image sur une TV Hisense (VIDAA, webview Chrome 111).
+// Mode télé de Footgame : télécommande, manette, son et qualité d'image sur une TV Hisense (VIDAA, webview Chrome 111).
 // Chargé avant le jeu, il n'en change aucun fichier. Actif avec ?tv=1, ou si le navigateur s'annonce VIDAA ou Hisense (?tv=0 l'interdit).
 // ?fps=1 affiche les images par seconde, le palier d'image, la manette et l'état du son.
 (function () {
@@ -17,12 +17,16 @@
   Object.defineProperty(img, 'src', { configurable: true, enumerable: true, get: src.get, set: function (v) {
     var im = this, u = String(v);
     if (!/\/assets\/.+\.(jpg|png)$/.test(u)) { src.set.call(im, v); return; }
-    im.enAttente = window.fetch(u).then(function (r) { if (!r.ok) throw r.status; return r.blob(); }).then(function (b) { src.set.call(im, URL.createObjectURL(b)); }, function () { src.set.call(im, u); });
+    im.enAttente = window.fetch(u).then(function (r) { if (!r.ok) throw r.status; return r.blob(); }).then(function (b) {
+      // La copie est rendue dès que l'image est lue : sinon chaque changement d'équipes en garde 2 Mo.
+      var l = URL.createObjectURL(b), rendre = function () { URL.revokeObjectURL(l); };
+      im.addEventListener('load', rendre, { once: true }); im.addEventListener('error', rendre, { once: true }); src.set.call(im, l);
+    }, function () { src.set.call(im, u); });
   } });
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.2.1';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.3.0';
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
   function app() { return window.__game && window.__game.app; }
@@ -51,6 +55,8 @@
     T.trace.push([Math.round(performance.now() / 1000), n]); depuis = performance.now(); compte = 0; debut = 0;
   }
   var depuis = 0, debut = 0, compte = 0, travail = 0, plafond = 60, montee = true, premier = 0;
+  // Une affiche est prête, la première comprise : ses personnages prennent le palier en cours.
+  window.addEventListener('footgame:affiche', function () { if (!T.pret) return; if (T.manuel) squelettes(app(), true); else palier(T.niveau); });
   // Temps de calcul du jeu à chaque image : il dit s'il reste de la marge, ce que les images par seconde ne disent pas.
   function chronometrer(a) { var f = a.frame; a.frame = function (n) { var d = performance.now(); f.call(a, n); travail += performance.now() - d; }; }
   function mesurer(t) {
@@ -62,7 +68,6 @@
     compte++;
     var duree = t - debut; if (duree < 2000) return;
     T.fps = compte * 1000 / duree; T.calcul = travail / compte; debut = t; compte = 0; travail = 0;
-    if (a.renderer.players.humains && !T.gens) { T.gens = true; if (!T.manuel) { palier(T.niveau); return; } }      // chargés après le jeu
     if (T.manuel) return;
     var jeu = a.state === 'play', n = T.niveau;
     if (T.essai && !jeu) {

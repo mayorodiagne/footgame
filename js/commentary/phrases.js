@@ -13,10 +13,10 @@ export const PHRASES = {
   intro: {
     com: [
       'Bonsoir à toutes et à tous, quelle ambiance dans ce stade !',
-      'Bienvenue ! Le Sénégal face à la France, on ne pouvait pas rêver mieux.',
-      'Le stade est plein à craquer pour ce Sénégal - France.',
+      'Bienvenue ! {dom} face {a_ext}, on ne pouvait pas rêver mieux.',
+      'Le stade est plein à craquer pour ce {nom_dom} - {nom_ext}.',
       'Bonsoir ! Augustin Delmas au micro, avec Rudy Kervella à mes côtés.',
-      'Les Lions contre les Coqs, voilà une affiche qui fait saliver.',
+      '{surnom_dom} contre {surnom_ext}, voilà une affiche qui fait saliver.',
       'Écoutez-moi ce public, les deux camps se répondent déjà !',
       'Installez-vous bien, la soirée promet d\'être chaude.',
       'Les joueurs sortent du tunnel, le stade se lève comme un seul homme.',

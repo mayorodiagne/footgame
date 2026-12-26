@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <title>LIONS &amp; COQS — Sénégal – France</title>
+  <title>Footgame</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23fff' stroke='%23111' stroke-width='2'/%3E%3Cpath d='M16 9l6 4.5-2.3 7h-7.4l-2.3-7z' fill='%23111'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="tele.css">
@@ -19,7 +19,7 @@
   <script>
     window.addEventListener('error', function (e) {
       var box = document.getElementById('error');
-      if (!window.__game) { box.hidden = false; box.textContent = 'Le jeu n\'a pas pu démarrer : ' + e.message; }
+      if (!window.__game) { box.hidden = false; box.textContent = 'Le jeu n\'a pas pu démarrer : ' + (String(e.message || '').replace(/^(Uncaught )?(\w*Error: )?/, '') || 'un fichier manque. Vérifiez le réseau, puis rechargez la page.'); }
     }, true);
   </script>
   <script src="tele.js"></script>

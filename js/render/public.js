@@ -41,7 +41,7 @@ export function chargerPublic() {
       return { poses, geo, triangles: g.triangles, prise: g.prise };
     });
     return { gens, couleur, masque };
-  })();
+  })().catch((e) => { charge = null; throw e; });          // un échec s'oublie : il sera redemandé
   return charge;
 }
 
@@ -54,8 +54,8 @@ const COMPORTEMENT = `
   // Deux paires de poses (assis, debout), le passage de l'une à l'autre, et le saut.
   void comportement(out vec4 poses, out vec3 parts, out float saut) {
     float hasard = iData.x, h1 = fract(hasard * 7.31), h2 = fract(hasard * 13.17), h3 = fract(hasard * 29.13), h4 = fract(hasard * 47.7);
-    bool sen = iData.y < 0.5;
-    float ex = sen ? ex0 : ex1, virage = iData.z > 0.5 && iData.z < 1.5 ? 1.0 : 0.0;
+    bool premier = iData.y < 0.5;
+    float ex = premier ? ex0 : ex1, virage = iData.z > 0.5 && iData.z < 1.5 ? 1.0 : 0.0;
     saut = 0.0;
     float lent = fract(time * (0.05 + h2 * 0.05) + hasard * 13.0);
     poses.xy = vec2(0.0, 1.0);
@@ -69,7 +69,7 @@ const COMPORTEMENT = `
     float ardeur = ex + virage * 0.22;
     float leve = max(smoothstep(0.0, 0.14, ardeur * 1.7 - 0.36 - h1 * 0.85), smoothstep(0.15, 0.4, vague));
     float brandit = max(smoothstep(0.0, 0.1, ardeur * 1.8 - 0.75 - h2 * 0.9), step(0.3, vague));
-    float chante = (sen ? chant.x : chant.y) * step(h4, virage > 0.5 ? 0.92 : 0.3), mesure = sen ? temps.x : temps.y;
+    float chante = (premier ? chant.x : chant.y) * step(h4, virage > 0.5 ? 0.92 : 0.3), mesure = premier ? temps.x : temps.y;
     poses.zw = vec2(4.0, 4.0); parts.y = 0.0;
     if (ex < 0.06) {                                 // on vient d'encaisser : consternation
       leve = step(h1, 0.5);                          // debout ou assis : la tête dans les mains, ou les bras tombés

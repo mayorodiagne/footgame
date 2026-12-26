@@ -93,7 +93,8 @@ function mergeColored(list) {
 }
 
 export class Stadium {
-  constructor(scene) {
+  constructor(scene, equipes) {
+    this.equipes = equipes;
     this.group = new THREE.Group();
     scene.add(this.group);
     this.near = new THREE.Group();
@@ -297,19 +298,30 @@ export class Stadium {
     const n = 16;
     const bodies = new THREE.InstancedMesh(body, new THREE.MeshLambertMaterial(), n);
     const heads = new THREE.InstancedMesh(head, new THREE.MeshLambertMaterial(), n);
-    const m = new THREE.Matrix4(), c = new THREE.Color();
+    const m = new THREE.Matrix4();
     for (let i = 0; i < n; i++) {
-      const sen = i < 8;
+      const camp = i < 8 ? 0 : 1;
       const coach = i % 8 === 7;
-      const x = (sen ? -12 : 12) + (coach ? (sen ? 5.4 : -5.4) : -3.6 + (i % 8) * 1.1);
+      const x = (camp ? 12 : -12) + (coach ? (camp ? -5.4 : 5.4) : -3.6 + (i % 8) * 1.1);
       m.makeTranslation(x, coach ? 0 : -0.3, coach ? z + 1.6 : z - 0.35);
       bodies.setMatrixAt(i, m); heads.setMatrixAt(i, m);
-      bodies.setColorAt(i, c.set(coach ? 0x20242c : sen ? 0x0f9d4f : 0x2a56d8));
-      heads.setColorAt(i, c.set(sen ? 0x5b3722 : i % 3 ? 0xe3b38d : 0x8a5a3b));
     }
     this.group.add(bodies, heads);
     this.figurants = [bodies, heads];               // remplacés par de vrais personnages dès qu'ils sont chargés
+    this.vetirBancs();
   }
+
+  vetirBancs() {
+    const [bodies, heads] = this.figurants, c = new THREE.Color();
+    for (let i = 0; i < 16; i++) {
+      const { banc } = this.equipes[i < 8 ? 0 : 1].tribunes;
+      bodies.setColorAt(i, c.set(i % 8 === 7 ? 0x20242c : banc.haut));
+      heads.setColorAt(i, c.set(banc.peaux[(i % 8) % banc.peaux.length]));
+    }
+    bodies.instanceColor.needsUpdate = heads.instanceColor.needsUpdate = true;
+  }
+
+  equiper(equipes) { this.equipes = equipes; this.vetirBancs(); this.screenKey = ''; }
 
   buildPhotographers() {
     const vest = new THREE.BoxGeometry(0.45, 0.55, 0.4);
@@ -363,15 +375,16 @@ export class Stadium {
     this.screenKey = key;
     const g = this.screenCanvas.getContext('2d');
     g.fillStyle = '#071022'; g.fillRect(0, 0, 512, 256);
-    drawFlag(g, 'SEN', 30, 46, 96, 64);
-    drawFlag(g, 'FRA', 386, 46, 96, 64);
+    const [a, b] = this.equipes;
+    drawFlag(g, a.drapeau, 30, 46, 96, 64);
+    drawFlag(g, b.drapeau, 386, 46, 96, 64);
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#ffffff';
     g.font = 'bold 92px Arial, sans-serif';
     g.fillText(`${info.s0} - ${info.s1}`, 256, 82);
     g.font = 'bold 30px Arial, sans-serif';
-    g.fillText('SÉNÉGAL', 80, 142);
-    g.fillText('FRANCE', 432, 142);
+    g.fillText(a.nom.toUpperCase(), 80, 142, 150);
+    g.fillText(b.nom.toUpperCase(), 432, 142, 150);
     g.font = 'bold 56px Arial, sans-serif';
     g.fillStyle = info.banner ? '#ffd400' : '#7ee0ff';
     g.fillText(info.banner || info.clock, 256, 205, 480);

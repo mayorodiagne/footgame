@@ -1,8 +1,10 @@
-// Voix enregistrées : un fichier MP3 par réplique (voix/<id>.mp3), décrit par voix/index.json.
+// Voix enregistrées : un fichier MP3 par réplique (<id>.mp3), décrit par l'index.json de son dossier. Un match
+// se sert dans plusieurs dossiers : les phrases sans nom, celles de chaque équipe, celles de l'affiche.
 // Même interface que la synthèse (speech.js). Chargement à la demande, mémoire bornée ;
 // un fichier absent ou un réseau coupé ne laissent que le sous-titre.
 
 import { audioGate } from '../audio/gate.js';
+import { dansLeTemps } from '../equipes.js';
 
 const FADE = 0.07;                 // coupure en fondu quand un but interrompt
 const LATE = 0.6;                  // au-delà, le son arriverait après l'action : sous-titre seul
@@ -10,6 +12,7 @@ const BYTES_MAX = 6 * 1024 * 1024;  // MP3 gardés en mémoire
 const PCM_MAX = 16 * 1024 * 1024;   // sons décodés gardés en mémoire
 const PARALLEL = 3;                // préchargements simultanés
 const QUEUE_MAX = 90;
+const PATIENCE = 60000;            // au-delà, un index est tenu pour perdu et redemandé au match suivant (ms)
 const estimateOf = (text) => 0.45 + text.length * 0.062;
 
 // Durée d'un MP3 à débit variable, lue dans son en-tête Xing (trames de 576 échantillons à 24 kHz).
@@ -47,10 +50,12 @@ export class Cache {
 }
 
 export class ClipVoices {
-  constructor(base = 'voix/') {
-    this.base = base;
-    this.index = null;
-    this.indexLoading = null;
+  constructor(dossiers = ['voix/']) {
+    this.dossiers = dossiers;
+    this.lus = new Map();             // dossier → son index
+    this.ou = new Map();              // identifiant → dossier
+    this.index = null;                // tous les index réunis
+    this.enCours = new Map();         // dossier → index demandé
     this.ctx = null;
     this.out = null;
     this.level = 0.9;
@@ -69,15 +74,37 @@ export class ClipVoices {
     this.loadIndex();
   }
 
-  loadIndex() {
-    if (this.index || this.indexLoading) return this.indexLoading;
-    this.indexLoading = fetch(`${this.base}index.json`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j) => { this.index = { com: new Map(Object.entries(j.com || {})), cons: new Map(Object.entries(j.cons || {})) }; })
-      .catch(() => { /* sous-titres seuls ; nouvel essai au prochain match */ })
-      .finally(() => { this.indexLoading = null; });
-    return this.indexLoading;
+  // Une nouvelle affiche : d'autres dossiers. Ce qui attendait pour la précédente est abandonné.
+  equiper(dossiers) {
+    this.cancel();
+    this.dossiers = dossiers;
+    this.queue.length = 0;
+    this.ou.clear();
+    this.index = null;
+    if (dossiers.some((d) => this.lus.has(d))) this.reunir();
+    this.loadIndex();
   }
+
+  loadIndex() {
+    for (const d of this.dossiers) {
+      if (this.lus.has(d) || this.enCours.has(d)) continue;
+      const arret = new AbortController();
+      this.enCours.set(d, dansLeTemps(fetch(`${d}index.json`, { signal: arret.signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))), PATIENCE)
+        .then((j) => { this.lus.set(d, j); this.reunir(); })
+        .catch(() => { arret.abort(); /* sous-titres seuls pour ces phrases ; nouvel essai au prochain match */ })
+        .finally(() => { this.enCours.delete(d); }));
+    }
+    return this.enCours.size ? Promise.all(this.enCours.values()) : null;
+  }
+
+  // À chaque index reçu : un dossier lent ou absent ne retient pas les autres.
+  reunir() {
+    const index = { com: new Map(), cons: new Map() };
+    for (const d of this.dossiers) for (const qui of ['com', 'cons']) for (const [texte, id] of Object.entries(this.lus.get(d)?.[qui] || {})) { index[qui].set(texte, id); this.ou.set(id, d); }
+    this.index = index;
+  }
+
+  fichier(id) { return `${this.ou.get(id)}${id}.mp3`; }
 
   idOf(who, text) {
     const id = this.index?.[who].get(text);
@@ -201,7 +228,7 @@ export class ClipVoices {
     if (hit) return hit;
     let pending = this.fetching.get(id);
     if (!pending) {
-      pending = fetch(`${this.base}${id}.mp3`).then(async (r) => {
+      pending = fetch(this.fichier(id)).then(async (r) => {
         if (!r.ok) { this.missing.add(id); throw new Error(String(r.status)); }
         const data = await r.arrayBuffer();
         this.bytes.set(id, data, data.byteLength);
@@ -243,13 +270,16 @@ export class ClipVoices {
 
   preview(who) {
     const sample = who === 'com'
-      ? ['C\'est parti !', 'Oh ! Que c\'est passé près !', 'But ! But de Mbappé !']
+      ? ['C\'est parti !', 'Oh ! Que c\'est passé près !']
       : ['Allez, montrez-moi quelque chose !', 'Quel sang-froid !', 'Pas de calculs, on joue !'];
     this.unlock();
     this.cancel();
     this.pause(false);   // l'écoute fonctionne aussi depuis le menu pause
-    Promise.resolve(this.loadIndex()).then(() => {
-      const text = sample.find((t) => this.has(who, t)) ?? this.index?.[who].keys().next().value;
+    const pret = () => sample.find((t) => this.has(who, t));
+    if (!pret()) this.loadIndex();
+    // Les phrases d'essai sont dans le premier dossier, celui des phrases sans nom.
+    Promise.resolve(pret() ? null : this.enCours.get(this.dossiers[0])).then(() => {
+      const text = pret() ?? this.index?.[who].keys().next().value;
       if (text) this.speak(who, text);
     });
   }

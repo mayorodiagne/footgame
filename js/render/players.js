@@ -2,10 +2,10 @@
 // (une quinzaine d'appels de dessin pour les 23 acteurs) et animations calculées.
 import * as THREE from '../../vendor/three.module.js';
 import { AnimationMachine } from './anim.js';
-import { TEAMS, REF_KIT, buildSquad } from '../sim/teams.js';
+import { REF_KIT, buildSquad } from '../sim/teams.js';
 import { numberTexture, radialTexture } from './textures.js';
 import { N_ACTORS, STRIDE } from './snapshot.js';
-import { chargerEffectif } from './effectif.js';
+import { Effectif, chargerEffectif, oublierSauf } from './effectif.js';
 import { Humain } from './humain.js';
 
 // Hauteur à l'écran (pixels) à partir de laquelle un personnage passe au niveau de détail supérieur.
@@ -24,7 +24,7 @@ function box(w, h, d, x = 0, y = 0, z = 0) {
 }
 
 export class PlayerRenderer {
-  constructor(scene) {
+  constructor(scene, equipes) {
     this.group = new THREE.Group();
     scene.add(this.group);
     const mat = () => new THREE.MeshLambertMaterial();
@@ -109,23 +109,49 @@ export class PlayerRenderer {
     this.anim = new AnimationMachine(N_ACTORS);
     this.pose = null;            // pose de l'acteur en cours de dessin
     this.time = 0;
-    this.setTeams();
     // Chargés à part : le match s'affiche sans les attendre, avec les figurines en attendant.
     this.humains = null;
     this.detail = true;          // faux en qualité basse : les figurines suffisent
     this.camera = null; this.pixels = 1080;
     this.arrives = false;        // vrai quand de nouveaux objets attendent d'être envoyés à la carte graphique
-    this.humainsPrets = chargerEffectif().then((effectif) => {
-      this.effectif = effectif;
-      this.humains = effectif.fiches.map((f) => {
-        const h = new Humain(effectif, f);
-        this.group.add(h.root);
-        return h;
-      });
+    this.effectif = null; this.arbitre = null; this.partis = []; this.tour = 0; this.echec = false;
+    this.equiper(equipes);
+  }
+
+  // Une nouvelle affiche : les figurines changent de maillot tout de suite, les personnages détaillés dès que leurs fichiers sont là.
+  equiper(equipes) {
+    this.equipes = equipes;
+    this.setTeams();
+    const codes = equipes.map((e) => e.code);
+    if (this.humains) {
+      this.humains.forEach((h, i) => { if (i === 22) h.root.removeFromParent(); else { h.partir(); this.partis.push(h); } });
+      this.humains = null;
+    }
+    this.effectif?.liberer(codes);
+    oublierSauf(codes);
+    this.charger();
+  }
+
+  charger() {
+    const tour = ++this.tour;
+    this.echec = false;
+    this.humainsPrets = chargerEffectif(this.equipes).then((lot) => {
+      if (tour !== this.tour) return false;      // une autre affiche a été choisie entre-temps
+      this.effectif ??= new Effectif(lot);
+      this.effectif.equiper(lot);
+      this.humains = this.effectif.fiches.map((f) => (f.arbitre && this.arbitre) || new Humain(this.effectif, f));
+      this.arbitre = this.humains[22];
+      for (const h of this.humains) this.group.add(h.root);
       this.arrives = true;
       return true;
-    }).catch((e) => { console.warn(`Personnages détaillés indisponibles : ${e.message}`); return false; });
+    }).catch((e) => { if (tour === this.tour) { console.warn(`Personnages détaillés indisponibles : ${e.message}`); this.jeterPartis(); this.echec = true; } return false; });
   }
+
+  // Un fichier a manqué : on le redemande, lui seul. Faux s'il ne manquait rien.
+  completer() { if (!this.echec) return false; this.charger(); return true; }
+
+  // Après le premier dessin des nouveaux : les matières des anciens ne servent plus.
+  jeterPartis() { for (const h of this.partis.splice(0)) h.jeter(); }
 
   // Niveau de détail d'après la taille à l'écran, avec une marge pour ne pas hésiter entre deux.
   niveau(h, x, z) {
@@ -140,13 +166,13 @@ export class PlayerRenderer {
   setTeams() {
     const color = new THREE.Color();
     const p = this.parts;
-    const squads = [buildSquad(0), buildSquad(1)];
+    const squads = this.equipes.map(buildSquad);
     for (let i = 0; i < N_ACTORS; i++) {
       const ref = i === 22;
       const team = i < 11 ? 0 : 1;
       const data = ref ? null : squads[team][i % 11];
       const keeper = !ref && i % 11 === 0;
-      const kit = ref ? REF_KIT : keeper ? TEAMS[team].gkKit : TEAMS[team].kit;
+      const kit = ref ? REF_KIT : keeper ? this.equipes[team].gkKit : this.equipes[team].kit;
       const skin = ref ? 0xb98565 : data.look.skin;
       const hair = ref ? 0x241a12 : data.look.hair;
       this.hairStyle[i] = ref ? 1 : data.look.hairStyle;

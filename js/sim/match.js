@@ -4,6 +4,7 @@ import { Rng } from '../core/rng.js';
 import { clamp, angleDiff, len } from '../core/math.js';
 import { Ball } from './ball.js';
 import { buildSquad, FORMATION } from './teams.js';
+import { affiche } from '../equipes.js';
 import { DIFFICULTY } from './difficulty.js';
 import { updatePossession, resetPossession } from './possession.js';
 import { updateTackles, updateKicks, TACKLE_RECOVERY } from './actions.js';
@@ -51,9 +52,10 @@ export class Match {
     this.predBall.wet = this.ball.wet;
     this.pred = new Float32Array(PRED_N * 3);
 
+    this.equipes = affiche(c.equipes);           // les deux équipes ; le camp 0 est le premier
     this.players = [];
     for (let t = 0; t < 2; t++) {
-      const squad = buildSquad(t);
+      const squad = buildSquad(this.equipes[t]);
       for (let s = 0; s < TEAM_SIZE; s++) this.players.push(this.createPlayer(t, s, squad[s]));
     }
     this.ref = { x: -6, z: 8, vx: 0, vz: 0, facing: 0, phase: 0, signal: 0, signalT: 0, card: 0 };
@@ -100,7 +102,7 @@ export class Match {
 
   createPlayer(team, slot, data) {
     return {
-      id: team * TEAM_SIZE + slot, team, slot, role: data.role,
+      id: team * TEAM_SIZE + slot, team, slot, equipe: this.equipes[team], role: data.role,
       first: data.first, last: data.last, short: data.short, call: data.call, number: data.number,
       attrs: data.attrs, look: data.look,
       x: 0, z: 0, y: 0, vx: 0, vz: 0, facing: team === 0 ? 0 : Math.PI,

@@ -1,31 +1,35 @@
 // Contenu des écrans : menu principal, réglages, commandes, options, bilan, pause, fin.
-import { TEAMS } from '../sim/teams.js';
 import { DIFFICULTY_NAMES } from '../sim/constants.js';
 import { MODE_NAMES, saveSettings } from './storage.js';
 import { AIDES, conseils, tableau } from './touches.js';
 import { PAS_VUE, manettesMenu, rejoindreMenu } from './ecrans-manettes.js';
 import { PASSES, GARDIENS } from '../sim/control.js';
 import { PASSES_NOMS, entrainementMenu, pauseAtelier } from './entrainement.js';
+import { equipesMenu } from './ecran-equipes.js';
 
 const DURATIONS = [4, 6, 10].map((v) => ({ value: v, label: `${v} minutes` }));
 const DIFFS = DIFFICULTY_NAMES.map((label, value) => ({ value, label }));
-const TEAM_OPTS = TEAMS.map((t, value) => ({ value, label: t.name }));
 
 const choice = (label, obj, key, options, onChange) => ({
   type: 'choice', label, options, value: obj[key],
   onChange: (v) => { obj[key] = v; onChange && onChange(v); },
 });
 
-export function mainMenu(app) {
+// Les parties : le nom au menu, l'aide, et le titre des écrans qui suivent.
+const MODES = {
+  solo: ['1 joueur', 'Contre l\'ordinateur', '1 joueur'], duel: ['2 joueurs : face à face', 'Chacun son équipe', 'Face à face'],
+  coop: ['2 joueurs : en équipe', 'Ensemble contre l\'ordinateur', 'En équipe'], shootout: ['Tirs au but', 'La séance, à 1 ou 2', 'Tirs au but'],
+};
+
+// `mode` : celui d'où l'on revient, pour retrouver sa ligne.
+export function mainMenu(app, mode = '') {
+  app.rebuildControls = null;          // au prochain choix, chacun reprend une commande libre
   app.menus.show({
-    className: 'main',
-    title: '<span class="lions">LIONS</span> <em>&amp;</em> <span class="coqs">COQS</span>',
-    subtitle: 'Sénégal – France : le grand soir',
+    className: 'main', focus: MODES[mode]?.[0],
+    title: 'Foot<em>game</em>',
+    subtitle: `${app.equipes[0].nom} – ${app.equipes[1].nom} : le grand soir`,
     items: [
-      { label: '1 joueur', hint: 'Contre l\'ordinateur', primary: true, onSelect: () => setupMenu(app, 'solo') },
-      { label: '2 joueurs : face à face', hint: 'Chacun son équipe', onSelect: () => setupMenu(app, 'duel') },
-      { label: '2 joueurs : en équipe', hint: 'Ensemble contre l\'ordinateur', onSelect: () => setupMenu(app, 'coop') },
-      { label: 'Tirs au but', hint: 'La séance, à 1 ou 2', onSelect: () => setupMenu(app, 'shootout') },
+      ...Object.entries(MODES).map(([cle, [label, hint]], i) => ({ label, hint, primary: !i, onSelect: () => equipesMenu(app, cle) })),
       { label: 'Entraînement', hint: 'Six ateliers courts', onSelect: () => entrainementMenu(app, () => mainMenu(app)) },
       { label: 'Commandes', onSelect: () => commandsMenu(app, () => mainMenu(app)) },
       { label: 'Options', onSelect: () => optionsMenu(app, () => mainMenu(app)) },
@@ -35,12 +39,17 @@ export function mainMenu(app) {
   });
 }
 
+// Qui a quelle équipe, écrit jusqu'au coup d'envoi.
+const quiJoue = (app, mode) => {
+  const s = app.settings.setup, E = [app.equipes[s.team].nom, app.equipes[1 - s.team].nom];
+  return mode === 'duel' || (mode === 'shootout' && s.players === 2) ? `Joueur 1 : ${E[0]} · Joueur 2 : ${E[1]}` : `Vous jouez avec : ${E[0]}, contre : ${E[1]}`;
+};
+
 export function setupMenu(app, mode) {
   const s = app.settings.setup;
   const items = [];
   const save = () => saveSettings(app.settings);
-  if (mode === 'shootout') items.push(choice('Joueurs', s, 'players', [{ value: 1, label: '1 joueur' }, { value: 2, label: '2 joueurs' }], save));
-  items.push(choice(mode === 'duel' ? 'Équipe du joueur 1' : 'Votre équipe', s, 'team', TEAM_OPTS, save));
+  if (mode === 'shootout') items.push(choice('Joueurs', s, 'players', [{ value: 1, label: '1 joueur' }, { value: 2, label: '2 joueurs' }], () => { save(); app.menus.root.querySelector('.sub').textContent = quiJoue(app, mode); }));
   items.push(choice(mode === 'duel' ? 'Niveau des coéquipiers' : 'Difficulté', s, 'difficulty', DIFFS, save));
   if (mode !== 'shootout') items.push(choice('Durée du match', s, 'duration', DURATIONS, save));
   items.push(choice('Moment', s, 'night', [{ value: false, label: 'Jour' }, { value: true, label: 'Nuit' }], save));
@@ -49,8 +58,10 @@ export function setupMenu(app, mode) {
     items.push(choice('Hors-jeu', s, 'offside', [{ value: true, label: 'Activé' }, { value: false, label: 'Désactivé' }], save));
     items.push(choice('En cas d\'égalité', s, 'drawRule', [{ value: 'draw', label: 'Match nul' }, { value: 'et', label: 'Prolongation et tirs au but' }], save));
   }
+  // Le bouton a la main : un seul appui suffit pour jouer comme la dernière fois.
+  const go = mode === 'shootout' ? 'Commencer la séance' : 'Coup d\'envoi', retour = () => equipesMenu(app, mode);
   items.push({
-    label: mode === 'shootout' ? 'Commencer la séance' : 'Coup d\'envoi', primary: true,
+    label: go, primary: true,
     onSelect: () => {
       save();
       const two = mode === 'duel' || mode === 'coop' || (mode === 'shootout' && s.players === 2);
@@ -58,9 +69,8 @@ export function setupMenu(app, mode) {
       else app.startMatch(mode, ['all']);
     },
   });
-  items.push({ label: 'Retour', onSelect: () => mainMenu(app) });
-  const title = { solo: '1 joueur', duel: 'Face à face', coop: 'En équipe', shootout: 'Tirs au but' }[mode];
-  app.menus.show({ title, subtitle: 'Réglages avant le match', items, onBack: () => mainMenu(app), className: 'setup' });
+  items.push({ label: 'Retour', onSelect: retour });
+  app.menus.show({ title: MODES[mode][2], subtitle: quiJoue(app, mode), items, onBack: retour, className: 'setup', garde: true, focus: go });
 }
 
 // « Manette 1 », et son nom quand on le connaît.
@@ -121,7 +131,7 @@ export function controlsMenu(app, mode, inMatch = false, back = null, focus = ''
     app.rebuildControls = rebuild;
     controlsMenu(app, mode, inMatch, back, inMatch ? 'Valider' : 'C\'est parti !');
   };
-  const goBack = back || (() => { app.rebuildControls = null; setupMenu(app, mode); });
+  const goBack = back ? () => { app.rebuildControls = null; back(); } : () => setupMenu(app, mode);
   const items = [0, 1].map((i) => ({ type: 'choice', label: `Joueur ${i + 1}`, options: devices, value: sources[i], onChange: set(i) }));
   items.push({
     label: inMatch ? 'Valider' : 'C\'est parti !', primary: true,
@@ -131,16 +141,17 @@ export function controlsMenu(app, mode, inMatch = false, back = null, focus = ''
       else app.startMatch(mode, [...sources]);
     },
   });
-  items.push({ label: 'Retour', onSelect: () => { app.rebuildControls = null; goBack(); } });
-  items.splice(2, 0, { label: 'Appuyer pour rejoindre', hint: 'Chacun prend sa commande', onSelect: () => { app.rebuildControls = null; rejoindreMenu(app, fini, rebuild); } });
+  items.push({ label: 'Retour', onSelect: goBack });
+  items.splice(2, 0, { label: 'Appuyer pour rejoindre', hint: 'Chacun prend sa commande', onSelect: () => { if (inMatch) app.rebuildControls = null; rejoindreMenu(app, fini, rebuild); } });
   const keep = app.rebuildControls !== null && app.menus.spec?.className === 'controls';
+  if (!keep && !inMatch) focus ||= 'C\'est parti !';
   app.rebuildControls = rebuild;
   app.menus.show({
     title: 'Qui joue avec quoi ?',
-    subtitle: `${mode === 'coop' ? 'Deux joueurs, une seule équipe' : 'Branchez une manette à tout moment'}${app.input.connectedPads().length ? '' : `. ${PAS_VUE}`}`,
+    subtitle: `${mode === 'coop' ? 'Deux joueurs, une seule équipe' : inMatch ? 'Branchez une manette à tout moment' : quiJoue(app, mode)}${app.input.connectedPads().length ? '' : `. ${PAS_VUE}`}`,
     html: keyTable(app, sources) + (inMatch ? conseils(colonnes(app, sources)) : ''),
     items,
-    onBack: () => { app.rebuildControls = null; goBack(); },
+    onBack: goBack,
     className: 'controls', focus,
     // Une manette que personne n'a encore choisie rejoint en appuyant sur un de ses boutons.
     capte: (e) => {
@@ -217,7 +228,7 @@ export function pauseMenu(app, note = '') {
   const two = app.match && app.match.seats.length > 1;
   app.menus.show({
     title: 'Pause',
-    subtitle: note || `${TEAMS[0].name} ${app.match.score[0]} - ${app.match.score[1]} ${TEAMS[1].name}`,
+    subtitle: note || `${app.equipes[0].nom} ${app.match.score[0]} - ${app.match.score[1]} ${app.equipes[1].nom}`,
     html: keyTable(app, two ? app.input.sources : [app.input.dernier]),
     items: [
       { label: 'Reprendre', primary: true, onSelect: () => app.resume() },

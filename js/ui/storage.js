@@ -15,7 +15,8 @@ export const DEFAULTS = {
   manettes: { mort: 0.22, vibre: 'normal', disposition: 'fc', profils: {} },      // profils : réglage guidé, par modèle
   passes: ['assistee', 'assistee'],      // aide aux passes, par joueur
   gardien: 'aide',                // 'auto', 'aide' ou 'manuel'
-  setup: { team: 0, difficulty: 0, duration: 6, night: false, weather: 'clear', offside: true, drawRule: 'draw', players: 1 },
+  // `equipes` : le dernier choix, celle du joueur 1 d'abord ; `team` : son camp (0 reçoit). Avant cet écran, `team` seul disait laquelle des deux premières.
+  setup: { equipes: [], team: 0, difficulty: 0, duration: 6, night: false, weather: 'clear', offside: true, drawRule: 'draw', players: 1 },
   record: {},
 };
 
@@ -37,6 +38,8 @@ function assainir(s) {
   if (!(g.vibre in VIBRE)) g.vibre = DEFAULTS.manettes.vibre;
   if (!DISPOSITIONS.some((d) => d.value === g.disposition)) g.disposition = DEFAULTS.manettes.disposition;
   for (const id of Object.keys(g.profils)) { const p = profilValide(g.profils[id]); if (p) g.profils[id] = p; else delete g.profils[id]; }
+  const deux = s.setup.equipes;
+  if (!Array.isArray(deux) || deux.length !== 2 || !deux.every((c) => /^[a-z]{3}$/.test(c))) s.setup.equipes = [];
   if (!['toujours', 'debut', 'jamais'].includes(s.aide)) s.aide = DEFAULTS.aide;
   if (!Array.isArray(s.passes)) s.passes = [];
   s.passes = [0, 1].map((i) => (PASSES.includes(s.passes[i]) ? s.passes[i] : DEFAULTS.passes[i]));

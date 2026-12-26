@@ -1,22 +1,45 @@
-// Le son du stade : de vrais enregistrements de foule (assets/sons, fabriqués par tools/sons.py).
+// Le son du stade : de vrais enregistrements de foule (assets/sons et le dossier de chaque équipe,
+// fabriqués par tools/sons.py).
 // Un fond permanent, un grondement par camp qui monte avec le danger, les chants de chaque camp
 // et les réactions. Ne dépend que d'un contexte audio : les tests le rendent hors ligne.
 import { Rng } from '../core/rng.js';
 import { clamp } from '../core/math.js';
+import { dansLeTemps, dossierEquipe } from '../equipes.js';
 
-const DOSSIER = new URL('../../assets/sons/', import.meta.url);
+const RACINE = new URL('../../', import.meta.url);
 const TAUX = 32000;             // au-delà de 16 kHz ces sons ne contiennent rien : un tiers de mémoire en moins
 const RACCORD = 0.05;
-const TEMPO = { chant_sen_1: 116, chant_sen_2: 112, chant_fra_1: 112, chant_fra_2: 116 };
-const CHANTS = [['chant_sen_1', 'chant_sen_2'], ['chant_fra_1', 'chant_fra_2']];
+const SILENCE = 15000;          // quatre fois ce temps sans que rien n'arrive : on joue sans les fichiers qui manquent (ms)
 
-export async function chargerSons() {
-  const index = await (await fetch(new URL('sons.json', DOSSIER))).json();
-  await Promise.all(Object.entries(index.sons).map(async ([nom, f]) => {
-    f.data = await (await fetch(new URL(`${nom}.mp3`, DOSSIER))).arrayBuffer();
-  }));
+let arrives = 0;                // fichiers reçus, tous dossiers confondus : les chants font la queue derrière les autres sons
+
+async function chargerDossier(dossier, veut = () => true) {
+  const base = new URL(dossier, RACINE);
+  const lire = async (f, type) => { const r = await fetch(new URL(f, base)); if (!r.ok) throw new Error(`${f} : ${r.status}`); return r[type](); };
+  const index = await dansLeTemps(lire('sons.json', 'json'), SILENCE * 4);
+  // Un son absent, ou qui n'arrive jamais, manque seul : les autres jouent.
+  let fini = false;
+  const tous = Promise.all(Object.entries(index.sons).filter(([nom]) => veut(nom)).map(async ([nom, f]) => { const data = await lire(`${nom}.mp3`, 'arrayBuffer').catch(() => null); arrives++; if (!fini) f.data = data; })).then(() => true);
+  for (let vides = 0, avant = arrives; !fini && vides < 4; avant = arrives) { fini = await dansLeTemps(tous, SILENCE).catch(() => false); vides = arrives > avant ? 0 : vides + 1; }
+  fini = true;
   return index;
 }
+
+// Les chants des deux équipes, chacun dans son camp ; un camp sans chants reste sans chants. `seulement` : les noms voulus.
+export async function chargerChants(equipes, seulement = null) {
+  const veut = (nom) => !seulement || seulement.includes(nom);
+  const lots = await Promise.all(equipes.map((e) => (Object.keys(e.chants).some(veut) ? chargerDossier(`${dossierEquipe(e.code)}sons/`, veut).catch(() => null) : null))), sons = {};
+  let marge = 0;
+  lots.forEach((lot, camp) => {
+    if (!lot) return;
+    marge = lot.marge;
+    for (const [nom, tempo] of Object.entries(equipes[camp].chants)) if (veut(nom) && lot.sons[nom]) sons[nom] = { ...lot.sons[nom], tempo, camp };
+  });
+  return { marge, sons };
+}
+
+// Les sons de tous les stades.
+export const chargerCommuns = () => chargerDossier('assets/sons/');
 
 // Décode tout ; les boucles sont recollées à l'échantillon près (la marge du fichier répète le début).
 export async function decoderSons(index) {
@@ -25,9 +48,10 @@ export async function decoderSons(index) {
   const sons = {};
   for (const [nom, f] of Object.entries(index.sons)) {
     if (!f.data) continue;
-    const buffer = await c.decodeAudioData(f.data);
+    const buffer = await c.decodeAudioData(f.data).catch(() => null);
     f.data = null;
-    const son = sons[nom] = { buffer, debut: 0, fin: buffer.duration, boucle: !!f.boucle };
+    if (!buffer) continue;
+    const son = sons[nom] = { buffer, debut: 0, fin: buffer.duration, boucle: !!f.boucle, tempo: f.tempo, camp: f.camp };
     if (!f.boucle) continue;
     const a = Math.round(index.marge * TAUX), l = Math.round(f.boucle * TAUX), n = Math.round(RACCORD * TAUX);
     for (let v = 0; v < buffer.numberOfChannels; v++) {
@@ -52,7 +76,21 @@ export class Stade {
       voile.connect(dest);
       return { ...this.boucle('tension', voile, 0, s * 11.3, s ? 1.03 : 0.98), voile };
     });
+    this.ajouter({});
     this.nouveauMatch();
+  }
+
+  // Les chants d'une nouvelle affiche ; ceux de la précédente se taisent et s'oublient.
+  equiper(chants) {
+    this.chants?.forEach((c) => this.taire(c, 0.3));
+    for (const nom of Object.keys(this.sons)) if (this.sons[nom].camp !== undefined && !(nom in chants)) delete this.sons[nom];
+    this.ajouter(chants);
+    this.nouveauMatch();
+  }
+
+  ajouter(chants) {
+    Object.assign(this.sons, chants);
+    this.chantsDe = [0, 1].map((camp) => Object.keys(this.sons).filter((n) => this.sons[n].camp === camp));
   }
 
   cote(p, dest) {
@@ -124,7 +162,7 @@ export class Stade {
       this.regler(c.g.gain, c.force * (1 - 0.5 * mood.tension) * (autre.src && autre.debut > c.debut ? 0.55 : 1), 0.7);
     } else if (!muet && t > c.reprise && mood.burst[c.s] < 2.5) {
       if (autre.src && t - autre.debut < 9) { c.reprise = t + 2; return; }
-      const choix = CHANTS[c.s].filter((n) => this.sons[n] && (joie || !(t - c.fini[n] < 45)));
+      const choix = this.chantsDe[c.s].filter((n) => (joie || !(t - c.fini[n] < 45)));
       if (!choix.length) { c.reprise = t + 3; return; }
       c.nom = choix.reduce((a, n) => ((c.fini[n] ?? -1) < (c.fini[a] ?? -1) ? n : a));
       const son = this.sons[c.nom], longueur = son.fin - son.debut;
@@ -146,7 +184,7 @@ export class Stade {
   rythme(out) {
     for (const c of this.chants) {
       out[c.s].force = c.src ? c.force : 0;
-      if (c.src) out[c.s].mesure = ((this.ctx.currentTime - c.debut) * TEMPO[c.nom] / 60) % 8;
+      if (c.src) out[c.s].mesure = ((this.ctx.currentTime - c.debut) * this.sons[c.nom].tempo / 60) % 8;
     }
     return out;
   }

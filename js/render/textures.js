@@ -36,17 +36,17 @@ export function grassTexture() {
   return t;
 }
 
-export function flagCanvas(code, w = 192, h = 128) {
+export function flagCanvas(drapeau, w = 192, h = 128) {
   const c = canvas(w, h);
   const g = c.getContext('2d');
-  drawFlag(g, code, 0, 0, w, h);
+  drawFlag(g, drapeau, 0, 0, w, h);
   return c;
 }
 
-export function drawFlag(g, code, x, y, w, h) {
-  const cols = code === 'SEN' ? ['#00853f', '#fdef42', '#e31b23'] : ['#0055a4', '#ffffff', '#ef4135'];
+// Trois bandes verticales, et une étoile au milieu si l'équipe en a une.
+export function drawFlag(g, { bandes: cols, etoile }, x, y, w, h) {
   for (let i = 0; i < 3; i++) { g.fillStyle = cols[i]; g.fillRect(x + (w / 3) * i, y, w / 3 + 0.5, h); }
-  if (code === 'SEN') star(g, x + w / 2, y + h / 2, h * 0.2, '#00853f');
+  if (etoile) star(g, x + w / 2, y + h / 2, h * 0.2, etoile);
 }
 
 export function star(g, cx, cy, r, color) {
@@ -125,14 +125,14 @@ export function radialTexture(inner, outer, size = 64) {
   return t;
 }
 
-export function tifoTexture(code) {
+export function tifoTexture(equipe) {
   const c = canvas(1024, 384);
   const g = c.getContext('2d');
-  drawFlag(g, code, 0, 0, 1024, 384);
+  drawFlag(g, equipe.drapeau, 0, 0, 1024, 384);
   g.font = 'bold 104px Impact, "Arial Black", sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 16; g.strokeStyle = '#111';
-  const text = code === 'SEN' ? 'ICI, LES LIONS !' : 'DEBOUT LES COQS !';
+  const text = equipe.tribunes.tifo;
   g.strokeText(text, 512, 320, 980);
   g.fillStyle = '#fff';
   g.fillText(text, 512, 320, 980);

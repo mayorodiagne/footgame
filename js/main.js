@@ -1,4 +1,5 @@
 // Assemblage du jeu : boucle à pas fixe, rendu interpolé, réalisation, sons et menus.
+import { affiche, camps, chargerEquipes, dernierChoix } from './equipes.js';
 import { Match } from './sim/match.js';
 import { DT, HALF_L, HALF_W, ACT } from './sim/constants.js';
 import { choosePassTarget, hauteurTir } from './sim/actions.js';
@@ -28,15 +29,18 @@ class App {
   constructor() {
     this.settings = loadSettings();
     this.canvas = document.getElementById('game');
-    this.renderer = new GameRenderer(this.canvas);
+    const { codes, team } = camps(dernierChoix(this.settings.setup));
+    this.equipes = affiche(codes); this.settings.setup.team = team;
+    // Les voix et le stade demandent leurs fichiers avant les personnages, bien plus lourds : sur un réseau lent, le son est là au coup d'envoi.
+    this.speech = new Voices(this.settings, this.equipes);
+    this.audio = new AudioEngine(this.settings.volumes, this.equipes);
+    this.renderer = new GameRenderer(this.canvas, this.equipes);
     this.renderer.setQuality(this.settings.quality);
     this.input = new InputManager();
     this.input.reglages = this.settings.manettes;
     this.input.contexte = (i) => (this.match && this.match.seats[i] ? momentManette(this.match, this.match.seats[i]) : 'attaque');
-    this.audio = new AudioEngine(this.settings.volumes);
-    this.speech = new Voices(this.settings);
     this.commentator = new Commentator(this.speech);
-    this.hud = new Hud(document.getElementById('hud'));
+    this.hud = new Hud(document.getElementById('hud'), this.equipes);
     this.hud.libelles = (src) => this.input.libelles(src);
     this.hud.mode = this.settings.aide;
     this.avisEl = document.getElementById('avis');
@@ -87,6 +91,7 @@ class App {
     this.startDemo();
     mainMenu(this);
     installTestApi(this);
+    this.annoncer();
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -128,7 +133,7 @@ class App {
   }
 
   onKey(code, e) {
-    if (this.menus.open) { if (!e.repeat && this.menus.spec.capte?.({ type: 'touche', code })) { e.preventDefault(); return; } this.menus.key(code, e); return; }
+    if (this.menus.open) { if (this.menus.spec.capte?.({ type: 'touche', code, repete: e.repeat })) { e.preventDefault(); return; } this.menus.key(code, e); return; }
     if (code === 'Escape') { e.preventDefault(); if (!e.repeat) this.pause(); return; }
     if (code === 'Backspace' && this.match?.atelier) { e.preventDefault(); if (!e.repeat) this.refaire(); return; }
     if (!e.repeat && SKIP_CODES.has(code)) this.skip();
@@ -179,10 +184,12 @@ class App {
       // Seul : une manette posée qui s'endort ne coupe pas la partie de celui qui joue au clavier.
       if (!connected && servait) { this.perdues[0] = { id: pad?.id, index }; this.pause(`${nom} débranchée. Rallumez-la pour continuer, ou jouez au clavier.`); return; }
       if (connected && this.perdues[0]?.id === pad.id) { this.perdues[0] = null; if (this.state === 'pause') note = `${nom} est de retour`; }
-    } else if (!connected && this.sourcesDraft) {
-      // Écran de choix : la manette choisie disparaît, son joueur passe au clavier libre.
-      const s = this.sourcesDraft.indexOf(src);
-      if (s >= 0) { this.sourcesDraft[s] = this.sourcesDraft[1 - s] === 'kb1' ? 'kb2' : 'kb1'; this.chosen = [...this.sourcesDraft]; }
+    } else if (this.sourcesDraft) {
+      // Avant le match : la manette d'un joueur disparaît, il passe au clavier libre et l'autre garde la sienne. Celle qui arrive va au premier joueur resté au clavier.
+      const D = this.sourcesDraft, s = D.indexOf(src), libre = D.findIndex((x) => x.startsWith('kb'));
+      if (!connected && s >= 0) D[s] = D[1 - s] === 'kb1' ? 'kb2' : 'kb1';
+      else if (connected && s < 0 && libre >= 0 && this.menus.spec?.className !== 'controls') D[libre] = src;
+      this.chosen = [...D];
     }
     if (connected && note && this.state === 'pause' && this.menus.spec?.className === 'pause') pauseMenu(this, `${note}. ${I.libelles(src).pass} pour reprendre.`);
     const inconnue = connected && !regleeOuConnue(this, pad);
@@ -202,6 +209,30 @@ class App {
       this.chosen = [...this.sourcesDraft];
     }
     return this.sourcesDraft;
+  }
+
+  // ------------------------------------------------------------- Les équipes
+  // Une autre affiche, sans recharger la page. Rien de la précédente ne reste, ni à l'image ni au son.
+  afficher(codes) {
+    const deux = affiche(codes);
+    if (deux.every((e, i) => e === this.equipes[i])) { this.completer(); return; }
+    this.equipes = deux;
+    this.commentator.stop();
+    for (const partie of [this.speech, this.audio, this.renderer, this.hud]) partie.equiper(deux);
+    if (this.demo) this.startDemo();
+    this.annoncer();
+  }
+
+  // Les mêmes équipes, ou un nouveau match : un fichier manqué la dernière fois est redemandé.
+  completer() {
+    this.audio.completer();
+    if (this.renderer.completer()) this.annoncer();
+  }
+
+  // Une affiche est prête, joueurs détaillés et public compris, ou l'on se passe d'eux : tele.js règle alors sa qualité d'image.
+  async annoncer() {
+    const deux = this.equipes, [personnages] = await Promise.all([this.renderer.players.humainsPrets, this.renderer.publicPret]);
+    if (this.equipes === deux) window.dispatchEvent(new CustomEvent('footgame:affiche', { detail: { equipes: deux.map((e) => e.code), personnages } }));
   }
 
   // ------------------------------------------------------------- Cycle d'un match
@@ -238,7 +269,7 @@ class App {
   startDemo() {
     this.demo = true;
     const seed = (Date.now() >>> 0) || 1;
-    this.load(new Match({ seed, difficulty: [2, 2], duration: 10, night: true, weather: 'clear' }));
+    this.load(new Match({ seed, equipes: this.equipes.map((e) => e.code), difficulty: [2, 2], duration: 10, night: true, weather: 'clear' }));
     this.renderer.setWeather('clear', true);
     this.renderer.director.cut('menu');
     // On avance un peu pour que le ballon soit déjà en jeu.
@@ -257,13 +288,14 @@ class App {
         : mode === 'coop' ? [{ team }, { team }]
           : s.players === 2 ? [{ team }, { team: 1 - team }] : [{ team }];
     return {
-      seed: this.newSeed(), difficulty: [s.difficulty, s.difficulty], duration: s.duration,
+      seed: this.newSeed(), equipes: this.equipes.map((e) => e.code), difficulty: [s.difficulty, s.difficulty], duration: s.duration,
       night: s.night, weather: s.weather, offside: s.offside, drawRule: s.drawRule,
       humans, shootoutOnly: mode === 'shootout',
     };
   }
 
   startMatch(mode, sources, options = {}) {
+    if (options.equipes) this.afficher(options.equipes); else this.completer();
     this.mode = mode;
     this.perdues = [null, null];
     this.input.clear();
@@ -318,7 +350,7 @@ class App {
     this.renderer.crowd.showTifo(0, INTRO_TIME);
     this.renderer.crowd.showTifo(1, INTRO_TIME);
     this.mood.cheer(0, 6); this.mood.cheer(1, 6);
-    this.hud.banner('<div><b>SÉNÉGAL – FRANCE</b><span>L\'entrée des joueurs</span></div>', 3.5, 'lower', 9);
+    this.hud.banner(`<div><b>${this.equipes.map((e) => e.nom.toUpperCase()).join(' – ')}</b><span>L'entrée des joueurs</span></div>`, 3.5, 'lower', 9);
   }
 
   // Les joueurs sortent du tunnel et s'alignent face à la tribune principale.
@@ -633,7 +665,7 @@ class App {
       const result = m.winner < 0 ? 'n' : m.winner === seat.team ? 'v' : 'd';
       addResult(this.settings, this.mode, this.settings.setup.difficulty, result);
     }
-    const title = m.winner < 0 ? 'Match nul' : `Victoire ${m.winner === 0 ? 'du Sénégal' : 'de la France'}`;
+    const title = m.winner < 0 ? 'Match nul' : `Victoire ${m.equipes[m.winner].mots.de_e}`;
     this.hud.overlay('');
     this.input.clear();
     endMenu(this, this.hud.statsHtml(m, m.period === 5 && this.mode === 'shootout' ? `Tirs au but : ${title.toLowerCase()}` : title) + this.hud.motmHtml(m));
@@ -775,4 +807,5 @@ class App {
   }
 }
 
-new App();
+// Les équipes d'abord ; un échec s'affiche comme toute erreur de démarrage (index.html).
+chargerEquipes().then(() => { new App(); }).catch((e) => setTimeout(() => { throw e; }));

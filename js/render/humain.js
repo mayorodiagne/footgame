@@ -39,7 +39,7 @@ export class Humain {
     this.parent.forEach((p, i) => (p < 0 ? this.root : this.bones[p]).add(this.bones[i]));
     // Les matrices inverses se calculent personnage à l'origine et à l'échelle 1.
     this.root.updateMatrixWorld(true);
-    const skeleton = new THREE.Skeleton(this.bones);
+    const skeleton = this.squelette = new THREE.Skeleton(this.bones);
     const mat = this.materiaux = effectif.materiaux(fiche);
     this.niveaux = fiche.tete.niveaux.map((t, n) => {
       const morceaux = [[modele.corps[fiche.carrure][n], mat.corps], [t.tete, mat.tete]];
@@ -85,6 +85,10 @@ export class Humain {
     // Mesures pour les bancs d'essai.
     this.mesures = { glissement: 0, contacts: [], prises: [], tetes: [], touches: [], jambes: { n: 0, dedans: 0, min: 9 } };
   }
+
+  // Quitte la pelouse pour de bon. Les matières attendent : leur programme ressert à celui qui arrive.
+  partir() { this.root.removeFromParent(); this.squelette.dispose(); }
+  jeter() { for (const m of [this.materiaux.corps, this.materiaux.tete, this.materiaux.cheveux]) m?.dispose(); }
 
   // Mouvements captés, communs à tous : lus une fois, calés au sol sur ce squelette.
   preparer({ gestes, gbin }) {

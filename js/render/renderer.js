@@ -8,7 +8,7 @@ import { Director } from './camera.js';
 import { Reperes } from './reperes.js';
 
 export class GameRenderer {
-  constructor(canvas) {
+  constructor(canvas, equipes) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.scene = new THREE.Scene();
@@ -26,10 +26,10 @@ export class GameRenderer {
     Object.assign(o.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 10, far: 140 });
     o.camera.updateProjectionMatrix();
     this.scene.add(this.hemi, this.sun, this.sun.target, this.fill);
-    this.stadium = new Stadium(this.scene);
-    this.crowd = new Crowd(this.scene, this.renderer, this.stadium);
-    this.crowd.charger().then(() => { this.warmUpNeeded = true; }, () => {});
-    this.players = new PlayerRenderer(this.scene);
+    this.stadium = new Stadium(this.scene, equipes);
+    this.crowd = new Crowd(this.scene, this.renderer, this.stadium, equipes);
+    this.chargerPublic();
+    this.players = new PlayerRenderer(this.scene, equipes);
     this.ball = new BallRenderer(this.scene);
     this.markers = new Markers(this.scene);
     this.reperes = new Reperes(this.scene);
@@ -41,6 +41,26 @@ export class GameRenderer {
     this.setQuality('high');
     this.setWeather('clear', false);
     this.resize();
+  }
+
+  chargerPublic() {
+    this.publicManque = false;
+    this.publicPret = this.crowd.charger().then(() => { this.warmUpNeeded = true; return true; }, () => { this.publicManque = true; return false; });
+  }
+
+  // Redemande ce qui a manqué ; faux s'il ne manquait rien.
+  completer() {
+    const joueurs = this.players.completer(), gens = this.publicManque;
+    if (gens) this.chargerPublic();
+    return joueurs || gens;
+  }
+
+  // Une autre affiche dans le même stade : tribunes, bancs, écrans et joueurs. Rien de la précédente ne reste.
+  equiper(equipes) {
+    this.stadium.equiper(equipes);
+    this.crowd.equiper(equipes);
+    this.players.equiper(equipes);
+    this.warmUpNeeded = true;
   }
 
   // Envoie tout de suite à la carte graphique ce qui n'apparaît que rarement (carton, repères, cible…) :
@@ -146,7 +166,7 @@ export class GameRenderer {
     this.stadium.update(dt, cam);
     this.crowd.update(dt, view.mood, cam);
     this.rain.update(dt, this.director.look.x, this.director.look.z);
-    if (this.warmUpNeeded) { this.warmUpNeeded = false; this.warmUp(); }
+    if (this.warmUpNeeded) { this.warmUpNeeded = false; this.warmUp(); if (this.players.humains) this.players.jeterPartis(); }
     this.renderer.render(this.scene, cam);
   }
 }

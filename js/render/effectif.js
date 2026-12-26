@@ -2,61 +2,110 @@
 // Une seule texture de corps par tenue ; le teint, les chaussures, le nom et le numéro de chacun
 // sont posés par la carte graphique, ce qui évite une grande image par joueur.
 import * as THREE from '../../vendor/three.module.js';
-import { TEAMS, buildSquad } from '../sim/teams.js';
+import { buildSquad } from '../sim/teams.js';
+import { dansLeTemps, dossierEquipe } from '../equipes.js';
 
-const DOSSIER = new URL('../../assets/perso/', import.meta.url);
+const RACINE = new URL('../../', import.meta.url), COMMUN = 'assets/perso/';
 
 // Carrure selon le poste, jamais selon la personne : les visages et les corps sont fictifs.
 const CARRURE = { GK: 'costaud', RB: 'fin', CB: 'costaud', LB: 'normal', DM: 'normal', CM: 'fin', RW: 'fin', ST: 'normal', LW: 'fin' };
 const CHAUSSURES = [0x141414, 0xe8e8e8, 0xd8ff2a, 0xff3d6e, 0x2f7bff, 0xff7a1a];
 const CASES = 5, COTE = 256;          // planche des noms et numéros : 5 × 5 cases
 
-export async function chargerEffectif() {
-  const lire = async (f, type) => {
-    const r = await fetch(new URL(f, DOSSIER));
-    if (!r.ok) throw new Error(`${f} : ${r.status}`);
-    return r[type]();
-  };
-  const [modele, bin, gestes, gbin] = await Promise.all([
-    lire('perso.json', 'json'), lire('perso.bin', 'arrayBuffer'), lire('gestes.json', 'json'), lire('gestes.bin', 'arrayBuffer')]);
-  const noms = new Set(['corps_sen', 'corps_fra', 'corps_gk_sen', 'corps_gk_fra', 'corps_arb', 'corps_n', 'masque_champ', 'masque_gardien']);
-  for (const t of modele.tetes) { noms.add(t.texture); noms.add(t.normale); if (t.poils) { noms.add(t.poils); noms.add(`${t.poils}_a`); } }
+// Un corps, des gestes et une bibliothèque de visages et de cheveux pour tout le monde ; chaque équipe
+// apporte ses onze têtes et ses tenues. Une image d'équipe se nomme « sen/tete03 », une image commune « corps_n ».
+const lire = async (f, type) => {
+  const r = await fetch(new URL(f, RACINE));
+  if (!r.ok) throw new Error(`${f} : ${r.status}`);
+  return r[type]();
+};
+// Les maillages (3,7 Mo) viennent l'un après l'autre, sur une seule connexion : les autres servent au public et aux sons.
+let file = Promise.resolve();
+const aLaSuite = (f) => { const p = file.then(f); file = dansLeTemps(p, 60000).catch(() => {}); return p; };      // un fichier muet ne retient pas les suivants
+// Ce qui est déjà demandé ou reçu ; un échec s'oublie, pour être redemandé à la prochaine affiche.
+const recus = new Map();
+const une = (cle, demander) => {
+  if (!recus.has(cle)) { const p = demander(); recus.set(cle, p); p.catch(() => { if (recus.get(cle) === p) recus.delete(cle); }); }
+  return recus.get(cle);
+};
+// Chaque maillage garde le fichier où il se trouve.
+const situer = (maillages, b) => { for (const m of maillages) if (m) m.bin = b; };
+
+const chargerCommun = () => une('commun', async () => {
+  const [modele, bin, gestes, gbin] = await Promise.all([lire(`${COMMUN}perso.json`, 'json'), aLaSuite(() => lire(`${COMMUN}perso.bin`, 'arrayBuffer')), lire(`${COMMUN}gestes.json`, 'json'), lire(`${COMMUN}gestes.bin`, 'arrayBuffer')]);
+  situer(Object.values(modele.corps).flat(), bin); situer(modele.arbitre.niveaux.flatMap(Object.values), bin);
+  return { modele, gestes, gbin };
+});
+
+const chargerTetes = (code) => une(`${code}/`, async () => {
+  const f = `${dossierEquipe(code)}perso/tetes`, [{ tetes }, bin] = await Promise.all([lire(`${f}.json`, 'json'), aLaSuite(() => { if (!recus.has(`${code}/`)) throw new Error('une autre affiche a été choisie'); return lire(`${f}.bin`, 'arrayBuffer'); })]);
+  for (const t of tetes) { situer(t.niveaux.flatMap(Object.values), bin); t.texture = `${code}/${t.texture}`; }
+  return tetes;
+});
+
+const chargerImage = (nom) => une(nom, async () => {
+  const i = new Image(), [a, b] = nom.split('/');
+  i.src = new URL(b ? `${dossierEquipe(a)}perso/${b}.jpg` : `${COMMUN}${nom}.jpg`, RACINE).href;
+  await i.decode();
+  return i;
+});
+
+/** Tout ce qu'il faut pour habiller cette affiche ; ce qui est déjà là n'est pas redemandé. */
+export async function chargerEffectif(equipes) {
+  const [commun, ...tetes] = await Promise.all([chargerCommun(), ...equipes.map((e) => chargerTetes(e.code))]);
+  const noms = new Set(['corps_arb', 'corps_n', 'masque_champ', 'masque_gardien', ...equipes.flatMap((e) => [`${e.code}/corps`, `${e.code}/corps_gk`])]);
+  for (const t of [...tetes.flat(), commun.modele.arbitre]) { noms.add(t.texture); noms.add(t.normale); if (t.poils) { noms.add(t.poils); noms.add(`${t.poils}_a`); } }
   const images = {};
-  await Promise.all([...noms].map(async (nom) => {
-    const i = new Image();
-    i.src = new URL(`${nom}.jpg`, DOSSIER).href;
-    await i.decode();
-    images[nom] = i;
-  }));
-  return new Effectif(modele, bin, gestes, gbin, images);
+  await Promise.all([...noms].map(async (nom) => { images[nom] = await chargerImage(nom); }));
+  return { equipes, commun, tetes, images };
+}
+
+/** Oublie les fichiers des équipes qui ne jouent pas : la mémoire ne grandit pas d'une affiche à l'autre. */
+export function oublierSauf(codes) {
+  for (const cle of [...recus.keys()]) { const [code, reste] = cle.split('/'); if (reste !== undefined && !codes.includes(code)) recus.delete(cle); }
 }
 
 export class Effectif {
-  constructor(modele, bin, gestes, gbin, images) {
-    Object.assign(this, { modele, bin, gestes, gbin, images });
+  constructor({ commun }) {
+    Object.assign(this, commun);
     this.textures = {};
     this.geometries = new Map();
-    this.fiches = this.composer();
-    this.planche = this.plancheDesNoms();
+    this.images = {};
+    this.planche = { value: null };
     // La peau des corps est peinte dans une teinte de référence : on la remplace par celle de la tête.
-    this.refPeau = new THREE.Color().setRGB(...modele.refPeau, THREE.SRGBColorSpace);
+    this.refPeau = new THREE.Color().setRGB(...this.modele.refPeau, THREE.SRGBColorSpace);
+  }
+
+  /** Les onze d'une nouvelle affiche ; l'arbitre et ce qui est commun ne changent pas. */
+  equiper({ equipes, tetes, images }) {
+    this.equipes = equipes; this.images = images;
+    this.modele.tetes = [...tetes.flat(), this.modele.arbitre];
+    this.fiches = this.composer();
+    this.planche.value?.dispose();
+    this.planche.value = this.plancheDesNoms();
+  }
+
+  /** Rend à la carte graphique ce qui appartient à une équipe partie. */
+  liberer(codes) {
+    for (const nom of Object.keys(this.textures)) if (nom.includes('/') && !codes.includes(nom.split('/')[0])) { this.textures[nom].dispose(); delete this.textures[nom]; delete this.images[nom]; }
+    const gardees = new Set([...Object.values(this.modele.corps).flat(), ...this.modele.tetes.filter((t) => t === this.modele.arbitre || codes.includes(t.texture.split('/')[0])).flatMap((t) => t.niveaux.flatMap(Object.values))]);
+    for (const [m, geo] of this.geometries) if (!gardees.has(m)) { geo.dispose(); this.geometries.delete(m); }
   }
 
   composer() {
     const fiches = [];
     for (let i = 0; i < 23; i++) {
-      const arbitre = i === 22, equipe = i < 11 ? 0 : 1, gardien = !arbitre && i % 11 === 0;
+      const arbitre = i === 22, equipe = this.equipes[i < 11 ? 0 : 1], gardien = !arbitre && i % 11 === 0;
       const joueur = arbitre ? null : buildSquad(equipe)[i % 11];
-      const code = ['sen', 'fra'][equipe];
       fiches.push({
         i, arbitre, gardien,
         tete: this.modele.tetes[i],
         carrure: arbitre ? 'normal' : CARRURE[joueur.role],
-        tenue: arbitre ? 'corps_arb' : gardien ? `corps_gk_${code}` : `corps_${code}`,
+        tenue: arbitre ? 'corps_arb' : `${equipe.code}/${gardien ? 'corps_gk' : 'corps'}`,
         masque: gardien ? 'masque_gardien' : 'masque_champ',
         chaussures: arbitre ? 0x141414 : CHAUSSURES[(i * 7) % CHAUSSURES.length],
         nom: arbitre ? '' : joueur.short, numero: arbitre ? '' : String(joueur.number),
-        encre: arbitre ? '#000000' : (gardien ? TEAMS[equipe].gkKit : TEAMS[equipe].kit).number,
+        encre: arbitre ? '#000000' : (gardien ? equipe.gkKit : equipe.kit).number,
         taille: arbitre ? 1.82 : joueur.look.height,
       });
     }
@@ -99,7 +148,7 @@ export class Effectif {
   geometrie(m) {
     if (!this.geometries.has(m)) {
       const geo = new THREE.BufferGeometry();
-      const vue = (Type, [debut, n]) => new Type(this.bin, debut, n);
+      const vue = (Type, [debut, n]) => new Type(m.bin, debut, n);
       geo.setAttribute('position', new THREE.BufferAttribute(vue(Float32Array, m.position), 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(vue(Int8Array, m.normal), 3, true));
       geo.setAttribute('uv', new THREE.BufferAttribute(vue(Float32Array, m.uv), 2));
@@ -116,7 +165,7 @@ export class Effectif {
     const lueur = { value: 0 };
     const corps = new THREE.MeshLambertMaterial({ map: this.texture(f.tenue, true), normalMap: this.texture('corps_n') });
     const u = {
-      masque: { value: this.texture(f.masque) }, planche: { value: this.planche }, lueur,
+      masque: { value: this.texture(f.masque) }, planche: this.planche, lueur,
       teint: { value: new THREE.Color().setRGB(...f.tete.teint, THREE.SRGBColorSpace) }, refPeau: { value: this.refPeau },
       chaussures: { value: new THREE.Color(f.chaussures) }, encre: { value: new THREE.Color(f.encre) },
       place: { value: new THREE.Vector2(f.i % CASES, CASES - 1 - Math.floor(f.i / CASES)) },
@@ -172,7 +221,7 @@ export class Effectif {
 
   // Mémoire graphique des textures des personnages (octets, niveaux réduits compris).
   poidsTextures() {
-    let total = this.planche.image.width * this.planche.image.height;
+    let total = this.planche.value.image.width * this.planche.value.image.height;
     for (const nom in this.textures) total += this.images[nom].width * this.images[nom].height;
     return Math.round(total * 4 * 4 / 3);
   }

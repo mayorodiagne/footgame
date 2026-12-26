@@ -8,7 +8,9 @@ import { mergeGeometries } from './players.js';
 import { Rng } from '../core/rng.js';
 import { Public, chargerPublic, SPECTATEURS, POSE } from './public.js';
 
-const VERT = `
+const glsl = (rvb) => `vec3(${rvb.map((v) => v.toFixed(3)).join(', ')})`;
+// Silhouettes : `echarpes`, une couleur par camp.
+const VERT = (echarpes) => `
   attribute float part;
   attribute vec4 iData;    // phase, camp, écharpe, angle autour du stade
   attribute vec3 iColor;
@@ -40,7 +42,7 @@ const VERT = `
     p.y += stand * 0.34 + jump + 0.012 * sin(time * 1.7 + phase * 30.0);
     vec3 col = iColor;
     if (part > 0.5 && part < 1.5) col = iSkin;
-    if (part > 3.5) col = iData.y < 0.5 ? vec3(0.95, 0.85, 0.1) : vec3(0.9, 0.12, 0.16);
+    if (part > 3.5) col = iData.y < 0.5 ? ${glsl(echarpes[0])} : ${glsl(echarpes[1])};
     vec3 n = normalize(mat3(instanceMatrix) * normal);
     float light = ambient + sun * max(0.0, dot(n, normalize(vec3(0.25, 0.85, 0.35))));
     vColor = col * light;
@@ -57,12 +59,8 @@ const FRAG = `
 
 const RANGS_3D = 4, SECTEURS = 20, PRES = 46;       // premiers rangs en 3D à moins de 46 m de la caméra
 const VILLE = [0x2b2f38, 0x3c4d70, 0x243049, 0x6b4a34, 0x5c2f33, 0x39563a, 0x8a94a8, 0xd8d6d0];
-const FAN_COLORS = [
-  [0xf2f4ee, 0xf2f4ee, 0x0f9d4f, 0x0a7a3a, 0xf7d417, 0xd8202c, 0xf2f4ee],
-  [0x1f48b8, 0x1f48b8, 0x2a5ad0, 0x14307e, 0xf2f4f8, 0xd8202c, 0x1f48b8],
-];
-const SKINS_SEN = [0x3b2115, 0x4a2c1d, 0x5b3722, 0x6b4128, 0x8a5a3b];
-const SKINS_FRA = [0xe8b995, 0xd9a47e, 0xc08a63, 0x8a5a3b, 0x5b3722];
+// Photographes et stadiers : de nulle part en particulier, deux clairs pour un foncé.
+const PEAUX = [[0x3b2115, 0x4a2c1d, 0x5b3722, 0x6b4128, 0x8a5a3b], [0xe8b995, 0xd9a47e, 0xc08a63, 0x8a5a3b, 0x5b3722]];
 
 function personGeometry(detail) {
   const tag = (g, id) => {
@@ -94,7 +92,7 @@ function personGeometry(detail) {
 }
 
 export class Crowd {
-  constructor(scene, renderer, stadium) {
+  constructor(scene, renderer, stadium, equipes) {
     Object.assign(this, { scene, renderer, stadium });
     this.group = new THREE.Group();
     scene.add(this.group);
@@ -102,11 +100,41 @@ export class Crowd {
       time: { value: 0 }, ex0: { value: 0.15 }, ex1: { value: 0.15 }, olaPos: { value: 0 }, olaAmp: { value: 0 },
       ambient: { value: 0.62 }, sun: { value: 0.55 },
     };
-    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: this.uniforms });
     this.quality = '';
-    this.tifoT = 0;
+    this.habiller(equipes);
+  }
+
+  habiller(equipes) {
+    this.equipes = equipes;
+    this.tribunes = equipes.map((e) => e.tribunes);
+    this.material?.dispose();
+    this.material = new THREE.ShaderMaterial({ vertexShader: VERT(this.tribunes.map((t) => t.echarpe)), fragmentShader: FRAG, uniforms: this.uniforms });
     this.tifoTarget = [0, 0];
     this.tifoShow = [0, 0];
+  }
+
+  // Une nouvelle affiche : les mêmes places, d'autres maillots, drapeaux et bâches.
+  equiper(equipes) {
+    this.habiller(equipes);
+    const q = this.quality;
+    this.quality = '';
+    this.build(q);
+    if (this.gens) this.auBord();
+  }
+
+  // Rend à la carte graphique tout ce que porte un groupe ; les matières communes au public restent.
+  vider(groupe) {
+    for (const child of [...groupe.children]) {
+      groupe.remove(child);
+      child.traverse((o) => {
+        o.geometry?.dispose();
+        if (o.isInstancedMesh) o.dispose();
+        const m = o.material;
+        if (!m || m === this.material || m === this.gens?.matImage || this.gens?.mats.includes(m)) return;
+        (m.map ?? m.uniforms?.map?.value)?.dispose();
+        m.dispose();
+      });
+    }
   }
 
   // Les vrais personnages arrivent après le premier affichage ; d'ici là, et sans eux, des silhouettes.
@@ -125,18 +153,19 @@ export class Crowd {
     const ajouter = (x, z, nx, nz, genre, sorte, ton, camp, peaux) => liste.push({ x, y: 0, z, nx, nz, genre, sorte, camp, angle: 0, hasard: rng.next(), taille: rng.range(0.97, 1.05), ton: rgb(ton), peau: rgb(peaux[rng.int(peaux.length)]) });
     // Photographes : jamais deux fois la même personne à moins de quatre places, ni deux fois la même veste de suite.
     const QUI = [15, 6, 3, 10, 5, 1, 8, 11, 9, 14], VESTES = [0x33373f, 0x2c62a8, 0x6b4a34, 0x1d2126, 0x4d5a3a, 0x8a2f33, 0x5f6672];
-    this.stadium.photographers.forEach((f, i) => ajouter(f.x, f.z, -Math.sign(f.x), 0, QUI[i % QUI.length], 2 + POSE.PHOTO, VESTES[(i * 3) % VESTES.length], 0, i % 3 ? SKINS_FRA : SKINS_SEN));
+    this.stadium.photographers.forEach((f, i) => ajouter(f.x, f.z, -Math.sign(f.x), 0, QUI[i % QUI.length], 2 + POSE.PHOTO, VESTES[(i * 3) % VESTES.length], 0, PEAUX[i % 3 ? 1 : 0]));
     const photographes = liste.filter((q) => q.genre !== 15);
     for (let i = 0; i < 44; i++) {
       ringPoint(-1.25, (i + 0.5) / 44, p);
-      if (!isNearSide(p) && Math.abs(p.x) > 19) ajouter(p.x, p.z, -p.nx, -p.nz, 12 + (i % 2), 2 + POSE.DEBOUT, 0xd9ea2c, 0, i % 3 ? SKINS_FRA : SKINS_SEN);
+      if (!isNearSide(p) && Math.abs(p.x) > 19) ajouter(p.x, p.z, -p.nx, -p.nz, 12 + (i % 2), 2 + POSE.DEBOUT, 0xd9ea2c, 0, PEAUX[i % 3 ? 1 : 0]);
     }
     const BANC = [4, 9, 7, 10, 6, 8, 11];
     for (let i = 0; i < 16; i++) {
-      const camp = i < 8 ? 0 : 1, k = i % 8, cote = camp ? 1 : -1, z = -HALF_W - 6.4;
-      if (k === 7) ajouter(cote * 6.6, z + 1.6, 0, 1, 14, 2 + POSE.DEBOUT, 0x24272e, camp, camp ? SKINS_FRA : SKINS_SEN);
-      else ajouter(cote * 12 - 3.6 + k * 1.1, z - 0.42, 0, 1, BANC[(k + camp * 3) % 7], 0, camp ? 0x2a56d8 : 0x0f9d4f, camp, camp ? SKINS_FRA : SKINS_SEN);
+      const camp = i < 8 ? 0 : 1, k = i % 8, cote = camp ? 1 : -1, z = -HALF_W - 6.4, { banc, peaux } = this.tribunes[camp];
+      if (k === 7) ajouter(cote * 6.6, z + 1.6, 0, 1, 14, 2 + POSE.DEBOUT, 0x24272e, camp, peaux);
+      else ajouter(cote * 12 - 3.6 + k * 1.1, z - 0.42, 0, 1, BANC[(k + camp * 3) % 7], 0, banc.haut, camp, peaux);
     }
+    if (this.bord) { this.vider(this.bord); this.bord.removeFromParent(); }
     this.bord = this.gens.corps(liste);
     this.bord.add(this.gens.materiel(photographes));
     this.scene.add(this.bord);
@@ -165,7 +194,7 @@ export class Crowd {
     };
     for (const s of sieges) {
       const virage = Math.abs(s.nx) > 0.9 && s.rang < 13;
-      const supporter = rng.chance(virage ? 0.94 : 0.78), peaux = s.side ? SKINS_FRA : SKINS_SEN, tons = FAN_COLORS[s.side];
+      const supporter = rng.chance(virage ? 0.94 : 0.78), { peaux, hauts: tons } = this.tribunes[s.side];
       const personne = {
         x: s.x, y: s.y + 0.18, z: s.z, nx: s.nx, nz: s.nz, angle: s.angle, camp: s.side, sorte: virage && supporter ? 1 : 0, hasard: rng.next(),
         genre: choisir(s), taille: rng.range(0.93, 1.05),
@@ -193,10 +222,7 @@ export class Crowd {
     if (quality === this.quality) return;
     this.quality = quality;
     this.secteurs = [];
-    for (const child of [...this.group.children]) {
-      this.group.remove(child);
-      child.traverse((o) => o.geometry?.dispose());
-    }
+    this.vider(this.group);
     const rng = new Rng(2024);
     const spacing = quality === 'low' ? 1.15 : quality === 'medium' ? 0.78 : 0.64;
     const SECTORS = 12;
@@ -249,10 +275,9 @@ export class Crowd {
           sc.set(h, h, h);
           mesh.setMatrixAt(i, m.compose(v, q, sc));
           data[i * 4] = rng.next(); data[i * 4 + 1] = s.side; data[i * 4 + 2] = rng.chance(0.22) ? 1 : 0; data[i * 4 + 3] = s.angle;
-          const palette = FAN_COLORS[s.side];
+          const { hauts: palette, peaux: skins } = this.tribunes[s.side];
           col.set(palette[rng.int(palette.length)]).multiplyScalar(rng.range(0.8, 1.05));
           color.set([col.r, col.g, col.b], i * 3);
-          const skins = s.side === 0 ? SKINS_SEN : SKINS_FRA;
           col.set(skins[rng.int(skins.length)]);
           skin.set([col.r, col.g, col.b], i * 3);
           if (where === 'far' && rng.chance(0.011)) this.seats[s.side].push(s);
@@ -281,7 +306,7 @@ export class Crowd {
     this.flagMeshes = [];
     for (let side = 0; side < 2; side++) {
       const list = this.seats[side];
-      const tex = canvasTexture(flagCanvas(side === 0 ? 'SEN' : 'FRA'), 4);
+      const tex = canvasTexture(flagCanvas(this.equipes[side].drapeau), 4);
       const mat = new THREE.ShaderMaterial({
         uniforms: { map: { value: tex }, time: this.uniforms.time, ex: side === 0 ? this.uniforms.ex0 : this.uniforms.ex1, ambient: this.uniforms.ambient },
         side: THREE.DoubleSide,
@@ -340,7 +365,7 @@ export class Crowd {
     this.tifos = [];
     // Deux grandes bâches sur la tribune d'en face, une par camp.
     for (let side = 0; side < 2; side++) {
-      const tex = tifoTexture(side === 0 ? 'SEN' : 'FRA');
+      const tex = tifoTexture(this.equipes[side]);
       const geo = new THREE.PlaneGeometry(30, height);
       geo.translate(0, height / 2, 0);
       const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0 }));
