@@ -25,6 +25,11 @@ export default {
   gkKit: { shirt: 0x8e2de2, shorts: 0x2a0a4a, socks: 0x8e2de2, trim: 0xffffff, trim2: 0xffffff, trim3: 0xffffff, number: '#ffffff' },
   couleur: '#2a56d8',
   carte: { fond: '#4f86ff', bord: '' },                     // son point sur la mini-carte
+  // En déplacement, quand son maillot ressemble trop à celui de l'équipe qui reçoit (js/tenues.js).
+  exterieur: {
+    kit: { shirt: 0xf2f4f6, shorts: 0xf2f4f6, socks: 0xf2f4f6, trim: 0x1c3fa8, trim2: 0x1c3fa8, trim3: 0xd81e2c, number: '#1c3fa8' },
+    carte: { fond: '#f2f4f6', bord: '#4f86ff' },
+  },
   drapeau: { bandes: ['#0055a4', '#ffffff', '#ef4135'], etoile: '' },
   // Comment les commentateurs la nomment.
   mots: { e: 'la France', de_e: 'de la France', a_e: 'à la France', les: 'les Français', des: 'des Français', aux: 'aux Français', adj: 'français', surnom: 'les Coqs' },

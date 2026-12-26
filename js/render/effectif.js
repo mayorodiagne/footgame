@@ -4,12 +4,15 @@
 import * as THREE from '../../vendor/three.module.js';
 import { buildSquad } from '../sim/teams.js';
 import { dansLeTemps, dossierEquipe } from '../equipes.js';
+import { tenueArbitre } from '../tenues.js';
 
 const RACINE = new URL('../../', import.meta.url), COMMUN = 'assets/perso/';
 
 // Carrure selon le poste, jamais selon la personne : les visages et les corps sont fictifs.
 const CARRURE = { GK: 'costaud', RB: 'fin', CB: 'costaud', LB: 'normal', DM: 'normal', CM: 'fin', RW: 'fin', ST: 'normal', LW: 'fin' };
 const CHAUSSURES = [0x141414, 0xe8e8e8, 0xd8ff2a, 0xff3d6e, 0x2f7bff, 0xff7a1a];
+// Les images des tenues d'une équipe pour ce match : domicile ou extérieur, et le gardien.
+const tenues = (e) => [`${e.code}/${e.corps ?? 'corps'}`, `${e.code}/corps_gk`];
 const CASES = 5, COTE = 256;          // planche des noms et numéros : 5 × 5 cases
 
 // Un corps, des gestes et une bibliothèque de visages et de cheveux pour tout le monde ; chaque équipe
@@ -53,7 +56,7 @@ const chargerImage = (nom) => une(nom, async () => {
 /** Tout ce qu'il faut pour habiller cette affiche ; ce qui est déjà là n'est pas redemandé. */
 export async function chargerEffectif(equipes) {
   const [commun, ...tetes] = await Promise.all([chargerCommun(), ...equipes.map((e) => chargerTetes(e.code))]);
-  const noms = new Set(['corps_arb', 'corps_n', 'masque_champ', 'masque_gardien', ...equipes.flatMap((e) => [`${e.code}/corps`, `${e.code}/corps_gk`])]);
+  const noms = new Set([tenueArbitre(equipes).image, 'corps_n', 'masque_champ', 'masque_gardien', ...equipes.flatMap(tenues)]);
   for (const t of [...tetes.flat(), commun.modele.arbitre]) { noms.add(t.texture); noms.add(t.normale); if (t.poils) { noms.add(t.poils); noms.add(`${t.poils}_a`); } }
   const images = {};
   await Promise.all([...noms].map(async (nom) => { images[nom] = await chargerImage(nom); }));
@@ -85,9 +88,11 @@ export class Effectif {
     this.planche.value = this.plancheDesNoms();
   }
 
-  /** Rend à la carte graphique ce qui appartient à une équipe partie. */
-  liberer(codes) {
-    for (const nom of Object.keys(this.textures)) if (nom.includes('/') && !codes.includes(nom.split('/')[0])) { this.textures[nom].dispose(); delete this.textures[nom]; delete this.images[nom]; }
+  /** Rend à la carte graphique ce qui appartient à une équipe partie, et les tenues qu'on ne porte plus. */
+  liberer(equipes) {
+    const codes = equipes.map((e) => e.code), portees = [tenueArbitre(equipes).image, ...equipes.flatMap(tenues)];
+    const inutile = (nom) => (nom.includes('/') && !codes.includes(nom.split('/')[0])) || (/(^|\/)corps(_ext|_gk|_arb.*)?$/.test(nom) && !portees.includes(nom));
+    for (const nom of Object.keys(this.textures)) if (inutile(nom)) { this.textures[nom].dispose(); delete this.textures[nom]; delete this.images[nom]; }
     const gardees = new Set([...Object.values(this.modele.corps).flat(), ...this.modele.tetes.filter((t) => t === this.modele.arbitre || codes.includes(t.texture.split('/')[0])).flatMap((t) => t.niveaux.flatMap(Object.values))]);
     for (const [m, geo] of this.geometries) if (!gardees.has(m)) { geo.dispose(); this.geometries.delete(m); }
   }
@@ -101,7 +106,7 @@ export class Effectif {
         i, arbitre, gardien,
         tete: this.modele.tetes[i],
         carrure: arbitre ? 'normal' : CARRURE[joueur.role],
-        tenue: arbitre ? 'corps_arb' : `${equipe.code}/${gardien ? 'corps_gk' : 'corps'}`,
+        tenue: arbitre ? tenueArbitre(this.equipes).image : tenues(equipe)[+gardien],
         masque: gardien ? 'masque_gardien' : 'masque_champ',
         chaussures: arbitre ? 0x141414 : CHAUSSURES[(i * 7) % CHAUSSURES.length],
         nom: arbitre ? '' : joueur.short, numero: arbitre ? '' : String(joueur.number),

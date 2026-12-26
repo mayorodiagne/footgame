@@ -69,7 +69,8 @@ class App {
     this.replay = null;
     this.rebuildControls = null;
     this.sourcesDraft = null;
-    this.perdues = [null, null];      // manette perdue en match, par joueur : elle lui revient
+    this.perdues = [null, null];      // manette perdue, par joueur : elle lui revient
+    this.rendues = new Set();         // manettes qui viennent de revenir sur l'écran des commandes : l'appui qui les réveille ne choisit rien
     this.frameTimes = new Float32Array(600);
     this.frameCount = 0;
 
@@ -109,7 +110,7 @@ class App {
     this.menus.onSelectSound = () => this.audio.uiSelect();
     this.input.onKey = (code, e) => this.onKey(code, e);
     this.input.onNav = (dir, index) => this.onNav(dir, index);
-    this.input.onAppui = (index) => !!this.menus.spec?.capte?.({ type: 'appui', index });
+    this.input.onAppui = (index, utile) => !!this.menus.spec?.capte?.({ type: 'appui', index, utile });      // `utile` : un bouton du jeu, et non PS ou Create
     this.input.onBlur = () => { if (this.state === 'play' || this.state === 'replay' || this.state === 'intro') this.pause(); };
     this.input.onRefaire = () => this.refaire();
     this.input.onPadChange = (connected, index, pad, servait) => this.padChange(connected, index, pad, servait);
@@ -158,7 +159,22 @@ class App {
     sources[s] = sources[1 - s] === 'kb1' ? 'kb2' : 'kb1';
   }
 
+  // Une manette arrive : est-ce celle qu'un joueur a perdue, parfois avec un autre numéro ? Rend son numéro de joueur, ou -1.
+  aQui(pad, index, sources) {
+    const P = this.perdues, meme = [0, 1].filter((s) => P[s] && (P[s].id === pad.id || (!P[s].id && !sources.includes(`pad${index}`))));
+    return meme.find((k) => P[k].index === index) ?? meme[0] ?? -1;
+  }
+
+  // Sur l'écran des commandes, une manette rendue à son joueur arrive souvent un bouton enfoncé : ce premier appui ne valide et ne change rien.
+  accueillir(src) { if (this.menus.spec?.className === 'controls') this.rendues.add(src); }
+
+  // Une manette qui n'est plus là ne laisse personne sans commande.
+  sansFantome(sources) {
+    for (const s of [0, 1]) if (/^pad/.test(sources[s]) && !this.input.connectedPads().some((p) => `pad${p.index}` === sources[s])) this.auClavier(sources, s, null, +sources[s].slice(3));
+  }
+
   padChange(connected, index, pad, servait = true) {
+    if (!connected) this.rendues.delete(`pad${index}`);
     const enMatch = this.match && !this.demo && this.state !== 'menu', joue = enMatch && this.state !== 'end';
     const nom = this.input.nomPad(index, pad, true), I = this.input, src = `pad${index}`;
     let note = '';
@@ -171,12 +187,19 @@ class App {
           note = `${nom} débranchée : le joueur ${s + 1} passe au clavier. Il la retrouvera dès qu'elle revient.`;
           if (joue) { this.pause(note); return; }
         }
+        // Choisie sur l'écran « Commandes », pas encore validée : le joueur y reprend son clavier, ou celui qui est libre.
+        const D = this.rebuildControls ? this.sourcesDraft : null, d = D ? D.indexOf(src) : -1;
+        if (d >= 0) {
+          const sien = I.sources[d], autre = D[1 - d];
+          D[d] = /^kb/.test(sien) && sien !== autre ? sien : autre === 'kb1' ? 'kb2' : 'kb1';
+          this.chosen = [...D];
+        }
       } else {
-        // La manette perdue revient, parfois avec un autre numéro : elle retrouve son joueur.
-        const P = this.perdues, meme = [0, 1].filter((s) => P[s] && (P[s].id === pad.id || (!P[s].id && !I.sources.includes(src))));
-        const s = meme.find((k) => P[k].index === index) ?? meme[0];
-        if (s !== undefined) {
-          I.sources[s] = src; P[s] = null;
+        // La manette perdue revient : elle retrouve son joueur, y compris sur l'écran « Commandes » s'il est ouvert.
+        const s = this.aQui(pad, index, I.sources);
+        if (s >= 0) {
+          I.sources[s] = src; this.perdues[s] = null; this.accueillir(src);
+          if (this.sourcesDraft && this.sourcesDraft[1 - s] !== src) { this.sourcesDraft[s] = src; this.chosen = [...this.sourcesDraft]; }
           note = `${nom} : le joueur ${s + 1} la retrouve`;
         }
       }
@@ -184,17 +207,23 @@ class App {
       // Seul : une manette posée qui s'endort ne coupe pas la partie de celui qui joue au clavier.
       if (!connected && servait) { this.perdues[0] = { id: pad?.id, index }; this.pause(`${nom} débranchée. Rallumez-la pour continuer, ou jouez au clavier.`); return; }
       if (connected && this.perdues[0]?.id === pad.id) { this.perdues[0] = null; if (this.state === 'pause') note = `${nom} est de retour`; }
-    } else if (this.sourcesDraft) {
-      // Avant le match : la manette d'un joueur disparaît, il passe au clavier libre et l'autre garde la sienne. Celle qui arrive va au premier joueur resté au clavier.
-      const D = this.sourcesDraft, s = D.indexOf(src), libre = D.findIndex((x) => x.startsWith('kb'));
-      if (!connected && s >= 0) D[s] = D[1 - s] === 'kb1' ? 'kb2' : 'kb1';
-      else if (connected && s < 0 && libre >= 0 && this.menus.spec?.className !== 'controls') D[libre] = src;
+    } else if (this.sourcesDraft && this.rebuildControls) {
+      // Avant le match : la manette d'un joueur disparaît, il passe au clavier libre et l'autre garde la sienne.
+      // Elle lui revient dès qu'elle se rallume, même après le coup d'envoi. Une autre va au premier joueur resté au clavier.
+      const D = this.sourcesDraft, s = D.indexOf(src);
+      if (!connected && s >= 0) this.auClavier(D, s, pad?.id, index);
+      else if (connected && s < 0) {
+        const sien = this.aQui(pad, index, D), libre = sien >= 0 ? sien : this.menus.spec?.className === 'controls' ? -1 : D.findIndex((x) => x.startsWith('kb'));
+        if (libre >= 0) { D[libre] = src; this.perdues[libre] = null; this.accueillir(src); }
+        if (sien >= 0) note = `${nom} : le joueur ${sien + 1} la retrouve`;
+      }
       this.chosen = [...D];
     }
     if (connected && note && this.state === 'pause' && this.menus.spec?.className === 'pause') pauseMenu(this, `${note}. ${I.libelles(src).pass} pour reprendre.`);
     const inconnue = connected && !regleeOuConnue(this, pad);
     this.avis(note || (connected ? `${nom} branchée${inconnue ? '. Boutons inconnus : Options, Manettes, Régler les boutons' : ''}` : `${nom} débranchée`), note.length > 60 || inconnue ? 6 : 3.2);
-    if (this.rebuildControls && this.menus.spec?.className === 'controls') this.rebuildControls();
+    // Une manette rendue pendant la pause : le cadre va sur « Valider », pour qu'un appui de plus n'échange pas les joueurs.
+    if (this.rebuildControls && this.menus.spec?.className === 'controls') this.rebuildControls(this.rendues.has(src) ? 'Valider' : '');
     else this.menus.spec?.padChange?.(connected, index);
   }
 
@@ -206,6 +235,7 @@ class App {
     if (!this.sourcesDraft || !this.rebuildControls) {
       const pads = this.input.connectedPads().map((p) => `pad${p.index}`);
       this.sourcesDraft = pads.length >= 2 ? [pads[0], pads[1]] : pads.length === 1 ? [pads[0], 'kb2'] : ['kb1', 'kb2'];
+      this.perdues = [null, null];
       this.chosen = [...this.sourcesDraft];
     }
     return this.sourcesDraft;
@@ -297,11 +327,11 @@ class App {
   startMatch(mode, sources, options = {}) {
     if (options.equipes) this.afficher(options.equipes); else this.completer();
     this.mode = mode;
-    this.perdues = [null, null];
+    // Une manette éteinte pendant les menus revient aussi à son joueur en plein match, s'il est resté au clavier.
+    this.perdues = this.perdues.map((p, s) => (sources.length > 1 && sources[s].startsWith('kb') ? p : null));
     this.input.clear();
     this.input.sources = sources.length === 1 ? ['all', 'kb2'] : sources.slice();
-    // Une manette qui n'est plus là ne laisse personne sans commande.
-    if (sources.length > 1) for (const s of [0, 1]) if (/^pad/.test(sources[s]) && !this.input.connectedPads().some((p) => `pad${p.index}` === sources[s])) this.auClavier(this.input.sources, s, null, +sources[s].slice(3));
+    if (sources.length > 1) this.sansFantome(this.input.sources);
     this.lastStart = { mode, sources: sources.slice() };
     const cfg = { ...this.config(mode), ...options };
     if (cfg.humans) cfg.humans = cfg.humans.map((h, i) => ({ passes: this.settings.passes[i], gardien: this.settings.gardien, ...h }));

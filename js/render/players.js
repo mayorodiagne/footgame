@@ -2,7 +2,8 @@
 // (une quinzaine d'appels de dessin pour les 23 acteurs) et animations calculées.
 import * as THREE from '../../vendor/three.module.js';
 import { AnimationMachine } from './anim.js';
-import { REF_KIT, buildSquad } from '../sim/teams.js';
+import { buildSquad } from '../sim/teams.js';
+import { tenueArbitre } from '../tenues.js';
 import { numberTexture, radialTexture } from './textures.js';
 import { N_ACTORS, STRIDE } from './snapshot.js';
 import { Effectif, chargerEffectif, oublierSauf } from './effectif.js';
@@ -127,7 +128,7 @@ export class PlayerRenderer {
       this.humains.forEach((h, i) => { if (i === 22) h.root.removeFromParent(); else { h.partir(); this.partis.push(h); } });
       this.humains = null;
     }
-    this.effectif?.liberer(codes);
+    this.effectif?.liberer(equipes);
     oublierSauf(codes);
     this.charger();
   }
@@ -139,6 +140,8 @@ export class PlayerRenderer {
       if (tour !== this.tour) return false;      // une autre affiche a été choisie entre-temps
       this.effectif ??= new Effectif(lot);
       this.effectif.equiper(lot);
+      // L'arbitre reste d'une affiche à l'autre, sauf s'il change de tenue.
+      if (this.arbitre && this.arbitre.fiche.tenue !== this.effectif.fiches[22].tenue) { this.arbitre.partir(); this.partis.push(this.arbitre); this.arbitre = null; }
       this.humains = this.effectif.fiches.map((f) => (f.arbitre && this.arbitre) || new Humain(this.effectif, f));
       this.arbitre = this.humains[22];
       for (const h of this.humains) this.group.add(h.root);
@@ -166,19 +169,21 @@ export class PlayerRenderer {
   setTeams() {
     const color = new THREE.Color();
     const p = this.parts;
-    const squads = this.equipes.map(buildSquad);
+    const squads = this.equipes.map(buildSquad), { kit: noir } = tenueArbitre(this.equipes);
+    this.rayer();
     for (let i = 0; i < N_ACTORS; i++) {
       const ref = i === 22;
       const team = i < 11 ? 0 : 1;
       const data = ref ? null : squads[team][i % 11];
       const keeper = !ref && i % 11 === 0;
-      const kit = ref ? REF_KIT : keeper ? this.equipes[team].gkKit : this.equipes[team].kit;
+      const kit = ref ? noir : keeper ? this.equipes[team].gkKit : this.equipes[team].kit;
       const skin = ref ? 0xb98565 : data.look.skin;
       const hair = ref ? 0x241a12 : data.look.hair;
       this.hairStyle[i] = ref ? 1 : data.look.hairStyle;
       this.height[i] = ref ? 1.82 : data.look.height;
       const set = (mesh, c) => mesh.setColorAt(i, color.set(c));
       set(p.pelvis, kit.shorts); set(p.torso, kit.shirt); set(p.yoke, kit.shirt);
+      if (p.rayures) set(p.rayures, kit.rayures ?? kit.shirt);
       set(p.stripe, kit.trim); set(p.band, kit.trim3); set(p.collar, kit.trim2);
       set(p.head, skin); set(p.nose, skin);
       set(p.upperL, kit.shirt); set(p.upperR, kit.shirt);
@@ -199,6 +204,19 @@ export class PlayerRenderer {
       }
     }
     for (const mesh of [...Object.values(p), ...this.hair]) mesh.instanceColor.needsUpdate = true;
+  }
+
+  // Un maillot rayé : des bandes de l'autre couleur, posées sur le buste des figurines. Rien à dessiner s'il n'y en a pas.
+  rayer() {
+    const unis = this.equipes.every((e) => e.kit.rayures === undefined);
+    if (this.parts.rayures) { this.group.remove(this.parts.rayures); this.parts.rayures.geometry.dispose(); this.parts.rayures.material.dispose(); this.parts.rayures.dispose(); delete this.parts.rayures; }
+    if (unis) return;
+    const bande = (a, large) => { const g = new THREE.CylinderGeometry(0.203, 0.153, 0.5, 2, 1, true, a - large / 2, large); g.scale(0.72, 1, 1.12); g.translate(0, 0.29, 0); return g; };
+    const p = this.parts, geo = mergeGeometries([0, 1, 2, 3, 4, 5].map((k) => bande(Math.PI / 2 + k * Math.PI / 3, 0.42)));
+    p.rayures = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial(), N_ACTORS);
+    p.rayures.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    p.rayures.frustumCulled = false;
+    this.group.add(p.rayures);
   }
 
   setPart(mesh, i, parent, x, y, z, rx, ry, rz, out, sx = 1, sy = 1, sz = 1) {
@@ -292,6 +310,7 @@ export class PlayerRenderer {
       p.pelvis.setMatrixAt(i, root);
       this.setPart(p.torso, i, root, 0, 0.06, 0, 0, s.twist, -s.lean, M.torso);
       p.yoke.setMatrixAt(i, M.torso);
+      p.rayures?.setMatrixAt(i, i < 22 && i % 11 && this.equipes[i < 11 ? 0 : 1].kit.rayures !== undefined ? M.torso : M.zero);
       p.stripe.setMatrixAt(i, M.torso);
       p.band.setMatrixAt(i, M.torso);
       p.collar.setMatrixAt(i, M.torso);

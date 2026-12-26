@@ -1,6 +1,7 @@
 // Le choix des équipes, après le mode et avant les réglages. Deux grandes cartes : gauche et droite changent d'équipe,
 // A, Entrée ou OK continue. Face à face, chacun choisit avec sa commande et valide pour lui.
-import { camps, dernierChoix, equipes } from '../equipes.js';
+import { affiche, camps, dernierChoix, equipes } from '../equipes.js';
+import { ecart } from '../tenues.js';
 import { saveSettings } from './storage.js';
 import { ORDRES } from './menus.js';
 import { deviceLabel, mainMenu, setupMenu } from './screens.js';
@@ -18,8 +19,9 @@ function blason({ drapeau: { bandes, etoile } }) {
 }
 
 function maillot({ kit, vedettes }) {
-  return `<svg class="maillot" viewBox="0 0 72 72" aria-hidden="true"><g stroke="rgba(0,0,0,.45)" stroke-width="1.2" stroke-linejoin="round">
-    <path d="M24 7L10 12L2 29L13 35L18 28V67H54V28L59 35L70 29L62 12L48 7Q36 17 24 7Z" fill="${hexa(kit.shirt)}"/>
+  const raies = kit.rayures === undefined ? '' : `<path d="M20 10.4V67H25V7.6ZM32.5 12.8V67H39.5V12.8ZM47 7.6V67H52V8.6Z" fill="${hexa(kit.rayures)}" stroke="none"/>`;
+  return `<svg class="maillot" viewBox="0 0 72 72" aria-hidden="true"><g stroke="${ecart(kit.shirt, 0) < 20 ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.45)'}" stroke-width="1.2" stroke-linejoin="round">
+    <path d="M24 7L10 12L2 29L13 35L18 28V67H54V28L59 35L70 29L62 12L48 7Q36 17 24 7Z" fill="${hexa(kit.shirt)}"/>${raies}
     <path d="M2 29L13 35L15.5 31L4.5 25ZM70 29L59 35L56.5 31L67.5 25Z" fill="${hexa(kit.trim)}"/><path d="M24 7Q36 17 48 7L45 6Q36 13 27 6Z" fill="${hexa(kit.trim2)}"/></g>
     <text x="36" y="50" text-anchor="middle" font-size="25" font-weight="800" fill="${kit.number}">${vedettes[0]}</text></svg>`;
 }
@@ -30,39 +32,47 @@ export function equipesMenu(app, mode) {
   const S = app.settings.setup, L = equipes(), M = app.menus, duel = mode === 'duel' || (mode === 'shootout' && S.players === 2);
   const choix = app.choix ??= dernierChoix(S), pret = [false, false], vu = [0, 0], ouvert = performance.now();
   let sources = duel ? app.pendingSources(false) : [], places = [...sources];
+  // Seul : l'adversaire réglé, même quand l'enfant passe par son équipe, et même s'il fait un tour au menu.
+  let voulu = !duel && choix.includes(app.voulu) ? app.voulu : choix[1];
   if (duel) app.rebuildControls ||= () => {};          // chacun garde sa commande jusqu'au coup d'envoi
   const noms = duel ? ['Joueur 1', 'Joueur 2'] : ['Votre équipe', 'Adversaire'];
 
   const redessiner = () => M.rows.forEach((r) => r.item.type === 'carte' && M.render(r));
+  // Le maillot que l'équipe portera vraiment contre celle d'en face.
+  const tenue = (code) => affiche(camps(choix).codes).find((e) => e.code === code);
   const carte = (i, el) => {
     const e = L.find((x) => x.code === choix[i]), qui = duel ? deviceLabel(sources[i], app) : mode === 'coop' && !i ? 'À deux' : i ? 'L\'ordinateur' : '';
     el.style.setProperty('--c', e.couleur);
     return `<span class="qui">${noms[i]}${qui ? `<small>${qui}</small>` : ''}</span><b data-dir="-1" title="Équipe précédente">◀</b>${blason(e)}
-      <span class="quoi"><strong class="value">${e.nom}</strong><span class="vedettes">${e.vedettes.map((n) => vedette(e, n)).join('')}</span></span>${maillot(e)}<b data-dir="1" title="Équipe suivante">▶</b>${pret[i] ? '<em class="pret">Prêt !</em>' : ''}`;
+      <span class="quoi"><strong class="value">${e.nom}</strong><span class="vedettes">${e.vedettes.map((n) => vedette(e, n)).join('')}</span></span>${maillot(tenue(e.code))}<b data-dir="1" title="Équipe suivante">▶</b>${pret[i] ? '<em class="pret">Prêt !</em>' : ''}`;
   };
   const changer = (i, dir) => {
     const o = 1 - i, k = L.findIndex((e) => e.code === choix[i]), voisine = (n) => L[(k + n + 2 * L.length) % L.length].code;
     vu[i] = performance.now();
     if (pret[i]) return;
     let c = voisine(dir);
-    if (c === choix[o]) {
-      // L'équipe d'en face. Seul, on la prend et l'on donne la sienne ; face à face, on passe à la suivante, s'il en reste une.
-      if (duel && L.length > 2) c = voisine(2 * dir);
+    if (!duel && !i) {
+      // Seul, sur sa carte : il peut prendre l'équipe d'en face, qui reçoit la sienne. S'il ne fait que passer, l'adversaire réglé revient au cran suivant.
+      choix[1] = c === voulu ? choix[0] : voulu;
+    } else if (c === choix[o]) {
+      // L'équipe de l'autre : on passe à la suivante, son choix ne bouge pas. Avec deux équipes seulement, on échange.
+      if (L.length > 2) c = voisine(2 * dir);
       else if (pret[o]) { app.avis(`${L.find((e) => e.code === c).nom} : déjà prise par le joueur ${o + 1}`); return; } else choix[o] = choix[i];
     }
     choix[i] = c;
+    if (i) voulu = c;
     redessiner();
   };
   const continuer = () => {
     const { codes, team } = camps(choix);
     // Rien changé : le dernier choix reste écrit tel quel, même si l'une de ses équipes manque aujourd'hui.
     if (String(choix) !== String(dernierChoix(S))) S.equipes = [...choix];
-    S.team = team;
+    S.team = team; app.voulu = null;
     saveSettings(app.settings);
     app.afficher(codes);
     setupMenu(app, mode);
   };
-  const retour = () => mainMenu(app, mode);
+  const retour = () => { app.voulu = duel ? null : voulu; mainMenu(app, mode); };
   // Seul, on continue. Face à face, quand l'autre est prêt aussi, ou manifestement pas là.
   const valider = (i) => {
     const o = 1 - i, t = performance.now();

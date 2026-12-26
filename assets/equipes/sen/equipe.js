@@ -26,6 +26,11 @@ export default {
   gkKit: { shirt: 0xff7a00, shorts: 0x222222, socks: 0xff7a00, trim: 0x111111, trim2: 0x111111, trim3: 0x111111, number: '#111111' },
   couleur: '#0f9d4f',
   carte: { fond: '#f4f6f2', bord: '#0f9d4f' },              // son point sur la mini-carte
+  // En déplacement, quand son maillot ressemble trop à celui de l'équipe qui reçoit (js/tenues.js).
+  exterieur: {
+    kit: { shirt: 0xfdd62a, shorts: 0xfdd62a, socks: 0xfdd62a, trim: 0x00853f, trim2: 0x00853f, trim3: 0xe31b23, number: '#0b6b35' },
+    carte: { fond: '#ffd21f', bord: '#e31b23' },
+  },
   drapeau: { bandes: ['#00853f', '#fdef42', '#e31b23'], etoile: '#00853f' },
   // Comment les commentateurs la nomment.
   mots: { e: 'le Sénégal', de_e: 'du Sénégal', a_e: 'au Sénégal', les: 'les Sénégalais', des: 'des Sénégalais', aux: 'aux Sénégalais', adj: 'sénégalais', surnom: 'les Lions' },

@@ -1,4 +1,4 @@
-Footgame : ressources et auteurs. Jeu familial, gratuit, sans but commercial, sans lien avec une fédération, un joueur ou un éditeur.
+Footgame : ressources et auteurs. Jeu familial, gratuit, sans but commercial, sans lien avec une fédération, un club, un joueur ou un éditeur.
 
 - Three.js r188, three.js authors, licence MIT (vendor/THREE-LICENSE.txt).
 - Personnages et public : Microsoft Rocketbox, licence MIT (assets/perso/LICENSE-Rocketbox.md), modifiés. Les visages sont fictifs.

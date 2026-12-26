@@ -114,7 +114,7 @@ export function commandsMenu(app, back) {
 export function controlsMenu(app, mode, inMatch = false, back = null, focus = '') {
   const sources = app.pendingSources(inMatch);
   const devices = availableDevices(app);
-  const rebuild = () => controlsMenu(app, mode, inMatch, back);
+  const rebuild = (cadre = '') => controlsMenu(app, mode, inMatch, back, cadre);
   const set = (i) => (value) => {
     const o = 1 - i;
     // L'autre joueur garde le périphérique qu'il avait choisi, sauf s'il vient d'être pris.
@@ -122,12 +122,14 @@ export function controlsMenu(app, mode, inMatch = false, back = null, focus = ''
     else sources[o] = sources[i];
     sources[i] = value;
     app.chosen[i] = value;
+    if (!inMatch) app.perdues[i] = null;          // choisi à la main : plus rien à lui rendre ; l'autre attend toujours sa manette
     app.rebuildControls = rebuild;
     rebuild();
   };
   const fini = (pris) => {
     app.pendingSources(inMatch).splice(0, 2, ...pris);
     app.chosen = [...pris];
+    if (!inMatch) app.perdues = [null, null];
     app.rebuildControls = rebuild;
     controlsMenu(app, mode, inMatch, back, inMatch ? 'Valider' : 'C\'est parti !');
   };
@@ -137,13 +139,14 @@ export function controlsMenu(app, mode, inMatch = false, back = null, focus = ''
     label: inMatch ? 'Valider' : 'C\'est parti !', primary: true,
     onSelect: () => {
       app.rebuildControls = null;
-      if (inMatch) { for (const s of [0, 1]) if (sources[s] !== app.input.sources[s]) app.perdues[s] = null; app.input.sources = [...sources]; goBack(); }
+      if (inMatch) { for (const s of [0, 1]) if (sources[s] !== app.input.sources[s]) app.perdues[s] = null; app.input.sources = [...sources]; app.sansFantome(app.input.sources); goBack(); }
       else app.startMatch(mode, [...sources]);
     },
   });
   items.push({ label: 'Retour', onSelect: goBack });
-  items.splice(2, 0, { label: 'Appuyer pour rejoindre', hint: 'Chacun prend sa commande', onSelect: () => { if (inMatch) app.rebuildControls = null; rejoindreMenu(app, fini, rebuild); } });
+  items.splice(2, 0, { label: 'Appuyer pour rejoindre', hint: 'Chacun prend sa commande', onSelect: () => { if (inMatch) app.rebuildControls = null; rejoindreMenu(app, fini, () => rebuild()); } });
   const keep = app.rebuildControls !== null && app.menus.spec?.className === 'controls';
+  if (!keep) app.rendues.clear();
   if (!keep && !inMatch) focus ||= 'C\'est parti !';
   app.rebuildControls = rebuild;
   app.menus.show({
@@ -156,6 +159,11 @@ export function controlsMenu(app, mode, inMatch = false, back = null, focus = ''
     // Une manette que personne n'a encore choisie rejoint en appuyant sur un de ses boutons.
     capte: (e) => {
       const src = `pad${e.index}`;
+      if (app.rendues.has(src)) {
+        if (e.type !== 'appui' || e.utile) app.rendues.delete(src);
+        // Second bouton pressé pendant que PS est encore tenu : il n'arrive que comme un ordre.
+        if (e.type === 'appui' || /^(ok|back|start)$/.test(e.dir)) { app.audio.uiSelect(); return true; }
+      }
       if (e.type !== 'appui' || sources.includes(src)) return false;
       const i = [1, 0].find((s) => sources[s].startsWith('kb'));
       if (i === undefined) return false;

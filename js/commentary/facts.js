@@ -21,7 +21,7 @@ export function describeShot(m, e, header) {
 
 export function observe(m, e, shot) {
   const b = m.ball;
-  const s = { x: b.x, y: b.y, z: b.z, speed: b.speed(), curl: b.curl, bar: !!b.hitBar, outKind: b.outKind, lastTeam: m.lastTeam, shot };
+  const s = { x: b.x, y: b.y, z: b.z, speed: b.speed(), curl: b.curl, barre: !!b.hitBar, outKind: b.outKind, lastTeam: m.lastTeam, shot };
   const p = e.player >= 0 ? m.players[e.player] : null;
   if (e.type === 'received' && p && e.other >= 0) {
     const q = m.players[e.other], d = m.dir(e.team);
@@ -71,8 +71,8 @@ export function facts(category, ctx, m, times) {
       break;
     }
     case 'post':
-      f.bar = s.bar;
-      f.upright = !s.bar;
+      f.barre = s.barre;
+      f.upright = !s.barre;
       break;
     case 'save':
       f.holds = m.holder === e.player;

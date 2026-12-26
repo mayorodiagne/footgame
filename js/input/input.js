@@ -171,7 +171,7 @@ export class InputManager {
       const P = this.profil(pad), croix = [P.haut, P.bas, P.gauche, P.droite].map((c) => c?.b);
       const tenu = pad.buttons.some((b, i) => (b.pressed || b.value > 0.5) && !croix.includes(i)), presse = tenu && !e.tenu;
       e.tenu = tenu;
-      if (presse && this.onAppui && this.onAppui(pad.index)) { for (const a of FRONTS) if (o[a]) e.muet.add(a); }
+      if (presse && this.onAppui && this.onAppui(pad.index, FRONTS.some((a) => o[a]))) { for (const a of FRONTS) if (o[a]) e.muet.add(a); }
       const front = {};
       for (const a of FRONTS) {
         if (!o[a]) e.muet.delete(a);

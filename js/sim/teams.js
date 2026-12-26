@@ -52,14 +52,20 @@ const TWIST = [
   [0, 4, 0, -2, -2, 0, 0, 0],
 ];
 
-export const REF_KIT = { shirt: 0x101114, shorts: 0x101114, socks: 0x101114, trim: 0x3df2ff, trim2: 0x3df2ff, trim3: 0x3df2ff, number: '#3df2ff' };
+// Les tenues de l'arbitre, par ordre de préférence (js/tenues.js), et l'image de chacune.
+export const ARBITRES = [
+  { image: 'corps_arb', kit: { shirt: 0x101114, shorts: 0x101114, socks: 0x101114, trim: 0x3df2ff, trim2: 0x3df2ff, trim3: 0x3df2ff } },
+  { image: 'corps_arb_jaune', kit: { shirt: 0xf7d400, shorts: 0x14151a, socks: 0x14151a, trim: 0x14151a, trim2: 0x14151a, trim3: 0x14151a } },
+  { image: 'corps_arb_rouge', kit: { shirt: 0xd5202e, shorts: 0x14151a, socks: 0x14151a, trim: 0x14151a, trim2: 0x14151a, trim3: 0x14151a } },
+];
 
 export function buildSquad(equipe) {
   return equipe.onze.map((p, slot) => {
     const role = FORMATION[slot].role;
     const attrs = {};
     // Même « torsion » par poste dans toutes les équipes, tournée d'un cran pour varier les profils.
-    const tw = TWIST[slot];
+    // Une vedette a la sienne, écrite dans la fiche de son équipe : toujours à somme nulle.
+    const tw = equipe.dons?.[p[2]] ?? TWIST[slot];
     for (let i = 0; i < ATTR_KEYS.length; i++) {
       attrs[ATTR_KEYS[i]] = BASE[role][i] + equipe.style[i] + tw[i];
     }

@@ -3,6 +3,7 @@
 // et se passe de celles dont le dossier manque.
 import * as LISTE from '../assets/equipes/liste.js';
 import { manques } from './fiche.js';
+import { habiller } from './tenues.js';
 
 const { EQUIPES, RENCONTRES } = LISTE;
 const PATIENCE = 4000;          // dès que deux équipes sont là, temps laissé aux autres (ms)
@@ -41,11 +42,11 @@ export const chargerEquipes = (codes = EQUIPES) => (chargement ??= lire(codes));
 
 export const equipes = () => ordre.filter((c) => presentes.has(c)).map((c) => presentes.get(c));
 
-/** Les deux équipes d'un match, à partir de leurs codes ; une équipe absente est remplacée par la première libre. */
+/** Les deux équipes d'un match, à partir de leurs codes, dans la tenue qu'elles porteront ; une équipe absente est remplacée par la première libre. */
 export function affiche(codes) {
   const deux = [0, 1].map((i) => presentes.get(codes?.[i]));
   if (deux[0] === deux[1]) deux[1] = undefined;
-  return deux.map((e, i) => e ?? (deux[i] = equipes().find((x) => !deux.includes(x))));
+  return habiller(deux.map((e, i) => e ?? (deux[i] = equipes().find((x) => !deux.includes(x)))));
 }
 
 /** L'affiche proposée tant que personne n'a choisi. */
