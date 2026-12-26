@@ -30,7 +30,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.5.0';
+  var CLE = 'lions-et-coqs.tele3', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.6.0';
   leger = true;
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
@@ -39,15 +39,17 @@
   function ecrire(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* stockage indisponible */ } }
   function fixer(o, k, f) { try { Object.defineProperty(o, k, { configurable: true, get: f }); } catch (e) { /* propriété verrouillée */ } }
 
-  // ---------- Image : du plus léger au plus beau. Le jeu commence au milieu, puis cherche ce que la télé tient.
+  // ---------- Image : du plus léger au plus beau. Le jeu commence au troisième cran, puis cherche ce que la télé tient.
+  // Les vrais joueurs partout : les figurines du premier cran n'ont pas de mains, le gardien y attrape le ballon avec des boules.
+  // On préfère donc une image plus petite, ou trente images régulières, et les figurines ne servent qu'en dernier recours.
   var PALIERS = [
-    { q: 'low', d: false, r: 0.5 }, { q: 'low', d: false, r: 0.7 }, { q: 'low', d: false, r: 1 },
-    { q: 'low', d: true, r: 0.7 }, { q: 'low', d: true, r: 1 }, { q: 'medium', d: true, r: 1 }, { q: 'high', d: true, r: 1 },
+    { q: 'low', d: false, r: 0.5 }, { q: 'low', d: true, r: 0.5 }, { q: 'low', d: true, r: 0.7 }, { q: 'low', d: true, r: 1 },
+    { q: 'medium', d: true, r: 1 }, { q: 'high', d: true, r: 1 },
   ];
   var memo = lire(CLE) || {};
   if (memo.niveau >= 0 && memo.niveau < PALIERS.length) { T.niveau = memo.niveau; T.essai = false; }
   // Un démarrage précédent s'est arrêté net : image la plus légère ; la fois d'après, sans personnages détaillés ni public en images.
-  if (depart.leger) { T.niveau = 0; T.essai = false; }
+  if (depart.leger) { T.niveau = depart.leger > 1 ? 0 : 1; T.essai = false; }
   if (depart.leger > 1) { var sans = window.fetch; window.fetch = function (u, o) { return /\/assets\/(perso|public)\//.test(String(u)) ? Promise.reject(new Error('démarrage léger')) : sans(u, o); }; }
   // Réussi : les personnages sont affichés depuis trois secondes, ou le jeu tourne depuis quarante.
   function reussir(ms) { setTimeout(function () { if (T.images > 60) depart.reussi(); }, ms); }
@@ -65,7 +67,7 @@
     squelettes(a, p.d); a.settings.quality = p.q; a.renderer.resize();
     T.trace.push([Math.round(performance.now() / 1000), n]); depuis = performance.now(); compte = 0; debut = 0;
   }
-  var depuis = 0, debut = 0, compte = 0, travail = 0, plafond = 60, montee = true, premier = 0;
+  var lentes = 0, depuis = 0, debut = 0, compte = 0, travail = 0, plafond = 60, montee = true, premier = 0;
   // Une affiche est prête, la première comprise : ses personnages prennent le palier en cours.
   window.addEventListener('footgame:affiche', function () { if (!T.pret) return; if (T.manuel) squelettes(app(), true); else palier(T.niveau); });
   // Temps de calcul du jeu à chaque image : il dit s'il reste de la marge, ce que les images par seconde ne disent pas.
@@ -73,7 +75,8 @@
   function mesurer(t) {
     var a = app(); if (!a) return;
     if (!T.pret) { T.pret = true; chronometrer(a); pelouse(a); palier(T.niveau); return; }
-    if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; squelettes(a, true); }      // choisi à la main dans les options
+    if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; squelettes(a, true); }
+    if (T.manuel) a.renderer.players.detail = true;      // choisi à la main dans les options
     if (t - depuis < 1500) return;                                                                              // laisser passer la préparation des images
     if (!debut) { debut = t; compte = 0; travail = 0; return; }
     compte++;
@@ -85,22 +88,26 @@
       if (montee) {
         if (T.fps >= plafond * 0.9) {
           T.bon = n;
-          // Les joueurs détaillés doublent le calcul, et un match en demande plus que le menu : il faut de la marge.
-          if (n < PALIERS.length - 1 && T.calcul < (n < 2 ? 11 : n < 4 ? 6 : 4)) palier(n + 1); else fini();
+          // Une image plus grande ne coûte qu'à la puce graphique ; les reflets et le public en volume, du calcul : il faut alors de la marge.
+          if (n < PALIERS.length - 1 && T.calcul < (n < 3 ? 13 : n < 4 ? 6 : 4)) palier(n + 1); else fini();
           return;
         }
         if (T.bon !== undefined) { palier(T.bon); return fini(); }
-        montee = false; premier = T.fps; if (n > 0) palier(n - 1); else fini();
+        montee = false; premier = T.fps; if (n > 1) palier(n - 1); else fini();
         return;
       }
       if (T.fps >= 45) return fini();                                                      // plus léger, mais deux fois plus fluide
-      if (n > 0) { palier(n - 1); return; }
+      if (n > 1) { palier(n - 1); return; }
       if (premier > 26 && T.fps < 33) { plafond = 30; montee = true; T.bon = 2; palier(2); return; }      // la télé est limitée à 30 images/s : autant remonter
-      return fini();
+      return fini();      // au menu, on n'abandonne jamais les vrais joueurs : le chargement fausse la mesure
     }
-    // En match : dès que l'image ralentit, un palier de moins ; jamais de changement vers le haut. Au plus bas, 30 images régulières valent mieux que 40 irrégulières.
-    if (jeu && !T.demi && T.fps < plafond * 0.75) {
-      if (n > 0) palier(T.fps < plafond * 0.45 ? Math.max(0, Math.min(n - 2, 2)) : n - 1); else if (T.fps < 50 && plafond === 60) T.demi = true;
+    // En match : dès que l'image ralentit, un cran de moins, puis une image sur deux pour rester régulier ; jamais de changement vers le haut.
+    if (jeu && T.fps >= 22) lentes = 0;
+    if (jeu && T.fps < (T.demi ? 22 : plafond * 0.75)) {
+      if (n > 1) palier(T.fps < plafond * 0.45 ? 1 : n - 1);
+      else if (!T.demi && plafond === 60) T.demi = true;
+      else if (n === 1 && T.fps < 22 && ++lentes >= 4) { lentes = 0; T.demi = false; palier(0); }      // huit secondes sous 22 images : dernier recours
+      else return;
       fini();
     }
   }
@@ -173,6 +180,7 @@
   // La télé refuse de donner une image : l'ancienne page n'a peut-être pas fini de rendre la sienne, on redemande un peu plus tard.
   function refusee() { T.refus = true; depart.montrer('La télé prépare l’image…', false); setTimeout(function () { rouvrir(false); }, 2500); }
   window.addEventListener('pagehide', function () { if (!confie()) liberer(); });
+  window.addEventListener('footgame:secours', function () { depart.echoue(); });      // le jeu va recharger la page, faute d'image : le suivant démarre plus léger
   window.addEventListener('pageshow', function (e) { if (e.persisted && libere) location.reload(); });
   // Longtemps en arrière-plan : on rend la mémoire, et le jeu se rouvre au retour.
   // Plus aucune image depuis trente secondes : la page n'est plus à l'écran. Si la télé la dit cachée mais l'affiche encore (cela arrive),
@@ -212,14 +220,25 @@
   fixer(navigator, 'maxTouchPoints', function () { return 0; });
   var mm = window.matchMedia.bind(window); window.matchMedia = function (x) { return mm(/pointer:\s*coarse/.test(x) ? 'not all' : x); };
 
+  // ---------- Boîte noire : ce qui se passe juste avant une sortie. Au démarrage suivant, le menu Pause l'écrit en petit.
+  var TRACE = 'footgame.trace', avantSortie = lire(TRACE) || [], trace = [];
+  function noter(quoi) { trace.push([Date.now(), quoi]); if (trace.length > 8) trace.shift(); ecrire(TRACE, trace); }
+  function derniereSortie() { var n = avantSortie.length; if (!n) return ''; var fin = avantSortie[n - 1][0]; return avantSortie.filter(function (e) { return fin - e[0] < 4000; }).map(function (e) { return e[1]; }).slice(-5).join(' > '); }
+  window.addEventListener('keydown', function (e) { if (!relais && !/^Arrow/.test(e.key || '') && e.keyCode !== 13 && !e.repeat) noter('touche ' + e.keyCode); }, true);
+  window.addEventListener('pagehide', function () { noter('page quittée'); }); document.addEventListener('freeze', function () { noter('page gelée'); });
+  // Certaines touches « Retour » de la télé ne passent pas par la page : le navigateur recule, et le jeu disparaît. On lui donne une page de réserve.
+  function reserve() { try { history.pushState({ footgame: 1 }, ''); } catch (e) { /* refusé */ } }
+  reserve(); window.addEventListener('popstate', function () { noter('retour navigateur'); reserve(); var a = app(); if (a && a.state === 'play') a.pause(); });
+
   // ---------- Télécommande : la TV n'envoie que des numéros. OK valide et passe le ballon.
   var TOUCHES = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown', 13: 'KeyK', 8: 'Escape', 27: 'Escape', 461: 'Escape', 10009: 'Escape', 166: 'Escape', 19: 'Escape', 179: 'Escape', 415: 'Escape', 10252: 'Escape', 427: 'KeyL', 33: 'KeyL', 428: 'Semicolon', 34: 'Semicolon' };
   var RETOUR = { 8: 1, 27: 1, 461: 1, 10009: 1, 166: 1 }, bas = {}, relais = false;
   // Sur la Hisense, le bouton X ouvre le menu de la télé avant même que le jeu le voie, et une page ne peut pas l'empêcher.
   // Le jeu ne s'en sert donc plus : centre, lob et tacle glissé passent sur L2 ; protéger et défendre de face, sur un clic du stick gauche.
-  // Les aides à l'écran lisent la même table et changent avec elle. Un réglage guidé qui utilisait X suit la même règle.
-  import('./js/input/manettes.js').then(function (m) { m.ORIGINE.lob.b = 6; m.ORIGINE.l2.b = 10; T.sansX = true; });
-  (function () { var r = lire(REGLAGES), P = r && r.manettes && r.manettes.profils, change = false; for (var id in P || {}) { var p = P[id]; if (p && p.lob && p.lob.b === 2) { p.lob = { b: 6 }; p.l2 = { b: 10 }; change = true; } } if (change) ecrire(REGLAGES, r); })();
+  // Y fait sortir du jeu de la même façon : sa passe en profondeur et la sortie du gardien passent sur un clic du stick droit, et la pause sur Start ou Select.
+  // Les aides à l'écran lisent la même table et changent avec elle. Un réglage guidé qui utilisait X ou Y suit la même règle.
+  import('./js/input/manettes.js').then(function (m) { m.ORIGINE.lob.b = 6; m.ORIGINE.l2.b = 10; m.ORIGINE.skill.b = 11; T.sansX = T.sansY = true; });
+  (function () { var r = lire(REGLAGES), P = r && r.manettes && r.manettes.profils, change = false; for (var id in P || {}) { var p = P[id]; if (p && p.lob && p.lob.b === 2) { p.lob = { b: 6 }; p.l2 = { b: 10 }; change = true; } if (p && p.skill && p.skill.b === 3) { p.skill = { b: 11 }; change = true; } } if (change) ecrire(REGLAGES, r); })();
   // Manette remise au format standard, comme dans Hudson Heat : la télé numérote ses boutons autrement (Android ou vieux modèles USB).
   var brutes = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : function () { return []; }, ANDROID = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14], PC = [2, 1, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11];
   var faites = [], lueA = -1, liste = [], dernierPad = -1e9;
@@ -293,15 +312,20 @@
   function image(t) {
     requestAnimationFrame(image); T.images++; manettes();
     if (liste.length && t - dernierPad < 100) son();
-    var r3 = liste.some(function (g) { return g.buttons[11] && g.buttons[11].pressed; }); if (r3 && !T.r3) { envoyer('keydown', 'Escape', false); envoyer('keyup', 'Escape', false); } T.r3 = r3;
+    var tenu = function (k) { return liste.some(function (g) { return g.buttons[k] && g.buttons[k].pressed; }); }, sel = tenu(8), y3 = tenu(3), x3 = tenu(2), ax = app();
+    // Select met en pause pendant un match ; à l'entraînement, il garde son rôle : recommencer l'atelier.
+    if (sel && !T.sel && ax && (ax.state === 'play' || ax.state === 'pause') && !(ax.match && ax.match.atelier)) { envoyer('keydown', 'Escape', false); envoyer('keyup', 'Escape', false); } T.sel = sel;
+    if (y3 && !T.y3) { noter('Y'); if (ax && ax.sauverMatch) try { ax.sauverMatch(); } catch (e) { /* sauvegarde impossible */ } } T.y3 = y3;
+    if (x3 && !T.x3) noter('X'); T.x3 = x3;
     if (T.absent) { T.absent = false; var a = app(); if (a) a.audio.unlock(); }
     mesurer(t);
-    var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : Start, ou un clic sur le stick droit, ou Retour sur la télécommande', 8); }
+    var x = app(); if (x && x.state === 'play' && !T.dit) { T.dit = true; x.avis('Pause : Start ou Select, ou Retour sur la télécommande', 8); }
     if (t - dernier > 1000) { dernier = t; if (q.get('fps') === '1') afficher(); if (x) signer(x.state === 'pause'); }
   }
   // En pause, une petite ligne en bas dit la version et l'image choisie : de quoi répondre à « quelle image avez-vous ? » sans adresse spéciale.
   var signe = null;
-  function signer(oui) { if (!signe) { if (!oui) return; signe = document.createElement('div'); signe.id = 'tele-signe'; document.body.appendChild(signe); } signe.hidden = !oui; if (oui) signe.textContent = VERSION + ' · image ' + T.niveau + ' sur 6' + (T.manuel ? ', à la main' : '') + ' · ' + Math.round(T.fps) + ' images/s'; }
+  function signer(oui) { if (!signe) { if (!oui) return; signe = document.createElement('div'); signe.id = 'tele-signe'; document.body.appendChild(signe); } signe.hidden = !oui; var av = app().avisEl; if (oui && av && /^Pause : /.test(av.textContent)) av.hidden = true;      // le conseil a servi, et il couvrirait la ligne
+    if (oui) signe.textContent = VERSION + ' · image ' + T.niveau + ' sur 5' + (T.manuel ? ', à la main' : '') + ' · ' + Math.round(T.fps) + ' images/s' + (derniereSortie() ? ' · avant la dernière sortie : ' + derniereSortie() : ''); }
   function puce(a) { if (!T.gpu && a) { var gl = a.renderer.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); T.gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 60); } return T.gpu || ''; }
   function afficher() {
     if (!info) { info = document.createElement('div'); info.id = 'tele-info'; document.body.appendChild(info); }
