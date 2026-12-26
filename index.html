@@ -26,13 +26,13 @@
       var debut = Date.now(), nb = 0, dernier = debut, fini = false, arret = false, CLE = 'footgame.depart', ESSAIS = 'footgame.essais';
       function lire(s, k) { try { return JSON.parse(s.getItem(k)); } catch (e) { return null; } }
       function ecrire(s, k, v) { try { s.setItem(k, JSON.stringify(v)); } catch (e) { /* stockage indisponible */ } }
-      var d = lire(localStorage, CLE) || {}; if (d.v !== '1.4') d = { v: '1.4', leger: 0 };
-      if (d.encours) { d.leger = Math.min(2, (d.leger || 0) + 1); d.bons = 0; }      // la dernière fois, l'application s'est arrêtée sans prévenir
+      var d = lire(localStorage, CLE) || {}; if (d.v !== '1.7') d = { v: '1.7', leger: 0 };      // nouvelle version : on oublie les pannes d'avant, elles ont été corrigées depuis
+      if (d.encours) { d.leger = Math.min(3, (d.leger || 0) + 1); d.bons = 0; }      // la dernière fois, l'application s'est arrêtée sans prévenir
       d.encours = true; ecrire(localStorage, CLE, d);
       window.__depart = { leger: d.leger,
         // Trois bons démarrages de suite : on tente de nouveau un cran plus beau.
         reussi: function () { d.encours = false; if (d.leger && (d.bons = (d.bons || 0) + 1) >= 3) { d.leger--; d.bons = 0; } ecrire(localStorage, CLE, d); try { sessionStorage.removeItem(ESSAIS); } catch (e) { /* rien */ } },
-        echoue: function () { d.leger = Math.min(2, (d.leger || 0) + 1); d.bons = 0; d.encours = false; ecrire(localStorage, CLE, d); },
+        echoue: function () { d.leger = Math.min(3, (d.leger || 0) + 1); d.bons = 0; d.encours = false; ecrire(localStorage, CLE, d); },
         montrer: function (t, stop) { clearInterval(T); fini = true; boite.hidden = false; detail.textContent = ''; if (stop) { fini = false; echec(t); fini = true; } else { boite.className = ''; dire(t); } } };
       window.addEventListener('pagehide', function () { d.encours = false; ecrire(localStorage, CLE, d); });      // quitté normalement ; un plantage n'envoie rien
       function dire(t) { if (dit.textContent !== t) dit.textContent = t; }
