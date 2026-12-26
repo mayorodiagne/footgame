@@ -5,6 +5,7 @@ import { Crowd } from './crowd.js';
 import { PlayerRenderer } from './players.js';
 import { BallRenderer, Markers, Rain } from './effects.js';
 import { Director } from './camera.js';
+import { Reperes } from './reperes.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -31,6 +32,7 @@ export class GameRenderer {
     this.players = new PlayerRenderer(this.scene);
     this.ball = new BallRenderer(this.scene);
     this.markers = new Markers(this.scene);
+    this.reperes = new Reperes(this.scene);
     this.rain = new Rain(this.scene);
     this.director = new Director();
     this.quality = '';
@@ -137,6 +139,7 @@ export class GameRenderer {
     this.players.update(frame, view.animDt ?? dt);
     this.ball.update(frame, view.animDt ?? dt, this.players.ballonVu);
     this.markers.update(dt);
+    this.reperes.update(dt, view.atelier, frame);
     this.director.update(dt, view);
     const cam = this.director.camera;
     this.placerOmbre(this.director.look.x, this.director.look.z);

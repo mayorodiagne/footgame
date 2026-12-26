@@ -17,18 +17,18 @@ const UPPER = ['lean', 'nod', 'twist', 'shL', 'shR', 'shLX', 'shRX', 'elL', 'elR
 export const JOINTS = [...LOWER, ...UPPER];
 const ANGLES = new Set(['roll', 'pitch', 'yaw']);
 
-export const STATE_NAMES = ['loco', 'ready', 'pass', 'shot', 'lob', 'volley', 'tackle', 'slide', 'fall', 'header', 'skill', 'dive', 'hold', 'throw', 'celebrate', 'deject', 'shoulder', 'claim', 'relance'];
+export const STATE_NAMES = ['loco', 'ready', 'pass', 'shot', 'lob', 'volley', 'tackle', 'slide', 'fall', 'header', 'skill', 'dive', 'hold', 'throw', 'celebrate', 'deject', 'shoulder', 'claim', 'relance', 'feinte'];
 const S = Object.fromEntries(STATE_NAMES.map((n, i) => [n, i]));
 const OF_ACTION = {
   [ACT.PASS]: S.pass, [ACT.SHOOT]: S.shot, [ACT.LOB]: S.lob, [ACT.VOLLEY]: S.volley, [ACT.TACKLE]: S.tackle, [ACT.SLIDE]: S.slide,
   [ACT.FALL]: S.fall, [ACT.HEADER]: S.header, [ACT.SKILL]: S.skill, [ACT.DIVE]: S.dive, [ACT.HOLD]: S.hold, [ACT.THROW]: S.throw,
   [ACT.CELEBRATE]: S.celebrate, [ACT.DEJECT]: S.deject, [ACT.SHOULDER]: S.shoulder,
-  [ACT.CLAIM]: S.claim, [ACT.RELANCE]: S.relance,
+  [ACT.CLAIM]: S.claim, [ACT.RELANCE]: S.relance, [ACT.FEINTE]: S.feinte,
 };
 // États qui ont une image de contact avec le ballon.
 const BALL_STATES = new Set([S.pass, S.shot, S.lob, S.volley, S.header]);
 // Durée du fondu à l'entrée de chaque état (s). Court pour les gestes qui doivent se voir de suite.
-const FADE = { loco: 0.18, ready: 0.14, pass: 0.07, shot: 0.08, lob: 0.08, volley: 0.07, tackle: 0.07, slide: 0.09, fall: 0.1, header: 0.09, skill: 0.08, dive: 0.06, claim: 0.08, relance: 0.09, hold: 0.14, throw: 0.12, celebrate: 0.2, deject: 0.2, shoulder: 0.1 };
+const FADE = { loco: 0.18, ready: 0.14, pass: 0.07, shot: 0.08, lob: 0.08, volley: 0.07, tackle: 0.07, slide: 0.09, fall: 0.1, header: 0.09, skill: 0.08, dive: 0.06, claim: 0.08, relance: 0.09, feinte: 0.07, hold: 0.14, throw: 0.12, celebrate: 0.2, deject: 0.2, shoulder: 0.1 };
 
 // Touche : le ballon est immobile au-dessus du joueur, qui le tient à deux mains avant de le lancer.
 export function tientTouche(frame, k, i) {
@@ -133,6 +133,17 @@ function kick(s, c, kind) {
   s.lean = kind === 'lob' ? -0.24 * bump : kind === 'shot' ? 0.16 - 0.2 * ease(v) * bump : 0.1;
   s.nod = 0.25 * (1 - v);
   s.y = HIP - 0.05 * bump;
+}
+
+// Feinte : grand geste de frappe, buste engagé, bras écartés ; le pied s'arrête au-dessus du ballon et se repose.
+function feinte(s, c) {
+  const t = c.t, big = c.ay === 1 ? 1 : 0.75, u = ease(clamp01(t / 0.11)), v = ease(clamp01((t - 0.11) / 0.09)), w = ease(clamp01((t - 0.2) / 0.16)), k = t < 0.2 ? u : 1 - w;
+  s.hipR = t < 0.11 ? mix(c.hipNow, -0.95 * big, u) : t < 0.2 ? mix(-0.95 * big, 0.55, v) : mix(0.55, 0.05, w);
+  s.kneeR = t < 0.11 ? mix(c.kneeNow, -1.6 * big, u) : t < 0.2 ? mix(-1.6 * big, -0.65, v) : mix(-0.65, -0.15, w);
+  s.hipRX = -0.1 * k; s.hipL = mix(s.hipL, -0.12, k); s.kneeL = mix(s.kneeL, -0.42, k);
+  s.shLX = -0.12 - 1.05 * big * k; s.shRX = 0.12 + 0.6 * big * k; s.shL = 0.55 * big * k; s.shR = -0.7 * big * k; s.elL = mix(s.elL, 0.35, k); s.elR = mix(s.elR, 0.5, k);
+  s.twist = (t < 0.11 ? -0.4 * u : mix(-0.4, 0.3, v) * (1 - w)) * big;
+  s.lean = mix(s.lean, 0.3, k); s.nod = 0.3 * k; s.y = HIP - 0.07 * k;
 }
 
 function volley(s, c) {
@@ -275,7 +286,7 @@ function deject(s, c) {
 }
 
 const CLIPS = {
-  ready, tackle, slide, fall, header, skill, dive, hold, throw: throwIn, celebrate, deject, shoulder, volley, claim, relance,
+  ready, tackle, slide, fall, header, skill, dive, hold, throw: throwIn, celebrate, deject, shoulder, volley, claim, relance, feinte,
   pass: (s, c) => kick(s, c, 'pass'), shot: (s, c) => kick(s, c, 'shot'), lob: (s, c) => kick(s, c, 'lob'),
 };
 

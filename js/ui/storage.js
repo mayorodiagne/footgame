@@ -1,6 +1,7 @@
 // Préférences et bilan conservés dans localStorage (tolère son absence).
 import { VIBRE, profilValide } from '../input/manettes.js';
 import { DISPOSITIONS } from '../input/dispositions.js';
+import { PASSES, GARDIENS } from '../sim/control.js';
 
 const KEY = 'lions-et-coqs.v1';
 
@@ -12,6 +13,8 @@ export const DEFAULTS = {
   quality: 'high',
   aide: 'toujours',               // rappel des touches : 'toujours', 'debut' ou 'jamais'
   manettes: { mort: 0.22, vibre: 'normal', disposition: 'fc', profils: {} },      // profils : réglage guidé, par modèle
+  passes: ['assistee', 'assistee'],      // aide aux passes, par joueur
+  gardien: 'aide',                // 'auto', 'aide' ou 'manuel'
   setup: { team: 0, difficulty: 0, duration: 6, night: false, weather: 'clear', offside: true, drawRule: 'draw', players: 1 },
   record: {},
 };
@@ -35,6 +38,9 @@ function assainir(s) {
   if (!DISPOSITIONS.some((d) => d.value === g.disposition)) g.disposition = DEFAULTS.manettes.disposition;
   for (const id of Object.keys(g.profils)) { const p = profilValide(g.profils[id]); if (p) g.profils[id] = p; else delete g.profils[id]; }
   if (!['toujours', 'debut', 'jamais'].includes(s.aide)) s.aide = DEFAULTS.aide;
+  if (!Array.isArray(s.passes)) s.passes = [];
+  s.passes = [0, 1].map((i) => (PASSES.includes(s.passes[i]) ? s.passes[i] : DEFAULTS.passes[i]));
+  if (!GARDIENS.includes(s.gardien)) s.gardien = DEFAULTS.gardien;
   return s;
 }
 

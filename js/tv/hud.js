@@ -10,6 +10,7 @@ import { Jauge, motTir } from './jauge.js';
 import { GOAL_FLAGS } from '../sim/rules.js';
 import { KEY_LABELS, TOUCH_LABELS } from '../input/input.js';
 import { rappel, situation } from '../ui/touches.js';
+import { NOMS, consigne, resultat } from '../ui/entrainement.js';
 
 const flagTag = (code, cls = 'flag') => {
   const c = document.createElement('canvas');
@@ -38,6 +39,7 @@ export class Hud {
         <span class="clock">00:00</span><span class="added"></span><span class="period">1re MT</span>
       </div>
       <div id="shootout" class="box" hidden></div>
+      <div id="atelier" class="box" hidden><b class="nom"></b><div class="consigne"></div><p class="note"></p><small></small></div>
       <div id="banner" hidden></div>
       <div id="replayTag" hidden><b>RALENTI</b><span>Une touche d'action pour passer</span></div>
       <div id="subtitles" hidden></div>
@@ -51,7 +53,7 @@ export class Hud {
     this.el = {
       score: $('#score'), s0: $('[data-s="0"]'), s1: $('[data-s="1"]'), clock: $('.clock'), added: $('.added'), period: $('.period'),
       r0: $('[data-r="0"]'), r1: $('[data-r="1"]'), banner: $('#banner'), replay: $('#replayTag'), subtitles: $('#subtitles'),
-      hint: $('#hint'), labels: $('#labels'), minimap: $('#minimap'), overlay: $('#overlay'), shootout: $('#shootout'),
+      hint: $('#hint'), labels: $('#labels'), minimap: $('#minimap'), overlay: $('#overlay'), shootout: $('#shootout'), atelier: $('#atelier'),
     };
     this.aides = ['.a1', '.a2'].map((c) => ({ el: root.querySelector(`#aide ${c}`), quand: '', veut: '', depuis: 0, html: '', vu: {}, gene: false }));
     this.libelles = (src) => KEY_LABELS[src === 'kb2' ? 1 : 0];      // remplacé par le jeu : manettes comprises
@@ -90,6 +92,8 @@ export class Hud {
     this.root.classList.remove('sheet');
     this.el.subtitles.hidden = true;
     this.el.shootout.hidden = true;
+    this.el.atelier.hidden = true;
+    this.root.classList.remove('entraine');
     this.el.replay.hidden = true;
     this.el.hint.hidden = true;
     for (const a of this.aides) { Object.assign(a, { quand: '', veut: '', depuis: 0, html: '', vu: {}, gene: false }); a.el.hidden = true; }
@@ -198,13 +202,13 @@ export class Hud {
   updateAide(dt, m, devices, active, touch) {
     for (let i = 0; i < 2; i++) {
       const a = this.aides[i], seat = m.seats[i];
-      const vue = active && !touch && seat && this.mode !== 'jamais' && !m.over;
+      const vue = active && !touch && seat && (this.mode !== 'jamais' || m.atelier) && !m.over;
       const veut = vue ? situation(m, seat) : '';
       if (veut !== a.veut) { a.veut = veut; a.depuis = 0; } else a.depuis += dt;
       // Un ballon disputé change de camp plusieurs fois par seconde : l'aide attend que ce soit clair.
       if (a.veut !== a.quand && (a.depuis > 0.35 || !a.quand || !vue)) a.quand = a.veut;
-      let html = a.quand ? rappel(a.quand, this.libelles(devices[i] || 'all')) : '';
-      if (html && this.mode === 'debut') { if ((a.vu[a.quand] || 0) > DEBUT) html = ''; else a.vu[a.quand] = (a.vu[a.quand] || 0) + dt; }
+      let html = a.quand ? rappel(a.quand, this.libelles(devices[i] || 'all'), seat.gardien) : '';
+      if (html && this.mode === 'debut' && !m.atelier) { if ((a.vu[a.quand] || 0) > DEBUT) html = ''; else a.vu[a.quand] = (a.vu[a.quand] || 0) + dt; }
       if (html !== a.html) {
         a.html = html;
         a.el.hidden = !html;
@@ -216,6 +220,20 @@ export class Hud {
       const libre = this.loinDe(m, a.boite, a.gene ? 46 : 22);
       if (libre === a.gene) { a.gene = !libre; a.el.classList.toggle('efface', a.gene); }
     }
+  }
+
+  // Atelier en cours : ce qu'il faut faire, avec les touches du joueur, et ce qui vient de se passer.
+  updateAtelier(dt, m, devices, touch) {
+    const A = m.atelier, el = this.el.atelier;
+    this.root.classList.toggle('entraine', !!A);
+    el.hidden = !A;
+    if (!A) return;
+    const L = touch ? TOUCH_LABELS : this.libelles(devices[0] || 'all'), n = A.note;
+    const html = consigne(m, L).map((t) => `<p>${t}</p>`).join('');
+    if (this.cache.consigne !== html) { this.cache.consigne = html; el.querySelector('.nom').textContent = NOMS[A.cle][0]; el.querySelector('.consigne').innerHTML = html; }
+    if (this.cache.note !== n.n) { this.cache.note = n.n; this.noteT = n.n ? 3 : 0; const d = el.querySelector('.note'); d.textContent = resultat(m); d.className = `note ${n.ok ? 'ok' : 'ko'}`; }
+    if (this.noteT > 0 && (this.noteT -= dt) <= 0) el.querySelector('.note').className = 'note vieille';
+    this.set('refaire', el.querySelector('small'), touch ? '' : `${L.refaire ? `Recommencer : ${L.refaire} · ` : ''}Autre atelier : pause`);
   }
 
   // Rien d'important sous ce cadre : ballon, joueurs dirigés et leur nom, jauges.
@@ -315,7 +333,7 @@ export class Hud {
     for (let i = 0; i < 2; i++) {
       const s = this.seatEls[i], seat = m.seats[i], j = s.jauge;
       const type = seat ? seat.charge || seat.jauge.type : '';
-      if (!type || s.d.hidden) { j.cacher(); continue; }
+      if (!type || seat.feinte || s.d.hidden) { j.cacher(); continue; }      // deux boutons à la fois : elle attend de savoir si c'est une feinte
       const enCours = !!seat.charge, pid = enCours ? seat.pid : seat.jauge.pid, p = m.players[pid], S = this.screen;
       const power = enCours ? chargePower(seat) : seat.jauge.power;
       if (!gene) gene = this.genes(m, renderer, frame, tags);
@@ -332,9 +350,10 @@ export class Hud {
       gene.push([j.x - 78, j.y, j.x + 78, j.y + 46, 1000]);
       const cible = seat.cible >= 0 ? `→ ${m.players[seat.cible].short}` : '';
       let mot = 'PASSE', detail = cible;
-      if (type === 'shoot') { mot = seat.vise && !seat.vise.but ? 'TIR long' : 'TIR'; detail = motTir(power); }
+      if (type === 'shoot') { mot = seat.vise && !seat.vise.but ? 'TIR long' : 'TIR'; detail = seat.jauge.rasant && !enCours ? 'rasant' : motTir(power); }
       else if (type === 'lob') mot = m.phase === 'setpiece' ? (m.sp.type === 'corner' ? 'CENTRE' : 'LOB') : inCrossZone(m, p) ? 'CENTRE' : 'LOB';
-      if (enCours) { s.mot = mot; s.detail = detail; } else if (type === 'shoot') { s.detail = detail; }
+      // Appui si bref que l'écran ne l'a pas montré : pas le mot du geste d'avant.
+      if (enCours || s.motDe !== type) { s.mot = mot; s.detail = detail; s.motDe = type; } else if (type === 'shoot') { s.detail = detail; }
       j.dessiner(type, s.mot || mot, enCours ? detail : s.detail, power, !enCours && seat.jauge.partie, this.temps);
       // Le nom peut avoir changé de joueur : la jauge reste, elle, près de celui qui frappe.
       const T = tags.find((t) => t.d === s.d);
@@ -363,7 +382,7 @@ export class Hud {
     if (this.temps - (this.fixesT ?? -9) > 0.25) {
       this.fixesT = this.temps; this.fixes = [];
       const E = this.el, note = (d, poids) => { if (!d || d.hidden) return; const r = d.getBoundingClientRect(); if (r.width > 0) this.fixes.push([r.left, r.top, r.right, r.bottom, poids]); };
-      for (const d of [E.minimap, E.banner, E.subtitles, E.hint, E.score, E.shootout, this.aides[0].el, this.aides[1].el]) note(d, 500);
+      for (const d of [E.minimap, E.banner, E.subtitles, E.hint, E.score, E.shootout, E.atelier, this.aides[0].el, this.aides[1].el]) note(d, 500);
       if (document.body.classList.contains('touching')) for (const c of ['stick', 'pads']) note(document.querySelector(`#touch .${c}`), 700);
     }
     for (const r of this.fixes) L.push(r);

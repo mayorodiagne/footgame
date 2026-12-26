@@ -11,6 +11,7 @@ import {
 } from './actions.js';
 import { controlTouch, deflectTouch } from './possession.js';
 import { assignSeat, bestSwitch, chargeDuration, viserBut, retenirForce } from './control.js';
+import { fauteAtelier } from './entrainement.js';
 
 export const GOAL_FLAGS = { OPENER: 1, EQUALIZER: 2, GOAHEAD: 4, LATE: 8, OWN: 16, BIGLEAD: 32, EXTEND: 64, REDUCE: 128 };
 const PERIOD_END = [0, 45, 90, 105, 120];
@@ -18,7 +19,7 @@ const PERIOD_START = [0, 0, 45, 90, 105];
 export const HALFTIME_TIME = 9;
 export const GOAL_TIME = 4.2;
 
-function ensureState(m) {
+export function ensureState(m) {
   if (m.pendingOffside) return;
   m.pendingOffside = { active: false, pid: -1, t: 0, x: 0, z: 0 };
   m.adv = { active: false, t: 0, team: 0, x: 0, z: 0, pen: false };
@@ -112,7 +113,7 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
   let claimed = false;
   for (let i = 0; i < m.seats.length; i++) {
     const seat = m.seats[i];
-    seat.charge = ''; seat.buffer.type = '';
+    seat.charge = ''; seat.buffer.type = ''; seat.gants = false;
     const cur = m.players[seat.pid];
     if (seat.team === team) {
       if (!claimed) { assignSeat(m, seat, sp.taker); claimed = true; }
@@ -123,6 +124,7 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
     } else if (type === 'penalty') {
       const other = m.seats.length > 1 && m.seats[1 - i].team === seat.team && i === 1;
       if (!other) assignSeat(m, seat, (1 - team) * 11);
+      else if (cur.role === 'GK') { const n = bestSwitch(m, seat, true); if (n >= 0) assignSeat(m, seat, n); }      // il avait les gants : c'est le joueur 1 qui choisit le côté
     } else if (cur.sentOff || cur.role === 'GK') {
       const n = bestSwitch(m, seat, true);
       if (n >= 0) assignSeat(m, seat, n);
@@ -158,6 +160,7 @@ function arrange(m) {
       if (p.team !== team && len(px, pz) < CIRCLE_R + 0.6) px = -pd * (CIRCLE_R + 1);
       place(p, px, pz, 0, 0);
       p.stamina = Math.min(1, p.stamina + 0.3);
+      p.essouffle = false;
     }
     place(m.players[sp.taker], -d * 0.45, 0.1, d * 10, 0);
     place(m.players[partner], -d * 1.2, d * 7, 0, 0);
@@ -604,7 +607,7 @@ function freeKickShot(m, p, power) {
   m.wallT = 0.9;
   m.pass.active = false; m.receiver = -1;
   const on = predictOnTarget(m, d);
-  m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = false;
+  m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = m.shot.rasable = false;
   m.stats[p.team].shots++; p.shots++;
   if (on) { m.stats[p.team].onTarget++; p.onTarget++; }
   if (m.restart) m.restart.fresh = false;
@@ -687,7 +690,7 @@ function takePenalty(m, p, power) {
   }
   m.pass.active = false; m.receiver = -1;
   const on = predictOnTarget(m, d);
-  m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = false;
+  m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = m.shot.rasable = false;
   if (!sp.shootout) {
     m.stats[p.team].shots++; p.shots++;
     if (on) { m.stats[p.team].onTarget++; p.onTarget++; }
@@ -733,6 +736,7 @@ export function inBox(m, team, x, z) {
 }
 
 export function foulCheck(m, offender, victim, slide, behind) {
+  if (m.atelier) { fauteAtelier(m, offender, victim); return; }
   const t = offender.team;
   const d = m.dir(victim.team);
   const x = victim.x, z = victim.z;
@@ -974,7 +978,7 @@ function startPeriod(m, period) {
   m.clock = PERIOD_START[period] * 60;
   m.added = 0;
   m.stoppage = 0;
-  for (let i = 0; i < 22; i++) m.players[i].stamina = 1;
+  for (let i = 0; i < 22; i++) { m.players[i].stamina = 1; m.players[i].essouffle = false; }
   const team = period % 2 === 1 ? m.firstKickoff : 1 - m.firstKickoff;
   m.emit('period', team, -1, -1, period);
   setPiece(m, 'kickoff', team, 0, 0);

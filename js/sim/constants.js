@@ -24,6 +24,7 @@ export const ACT = Object.freeze({
   NONE: 0, PASS: 1, SHOOT: 2, TACKLE: 3, SLIDE: 4, FALL: 5, HEADER: 6, VOLLEY: 7,
   SKILL: 8, DIVE: 9, HOLD: 10, THROW: 11, CELEBRATE: 12, DEJECT: 13, CONTROL: 14, LOB: 15, SHOULDER: 16,
   CLAIM: 17, RELANCE: 18,      // gardien : prise en l'air ; à la main (actionY : 0 roulée, 1 par-dessus, 2 posé au sol)
+  FEINTE: 19,                  // actionY : 0 de passe, 1 de tir
 });
 
 // Gestes avec élan : temps entre le début du geste et le contact avec le ballon, puis fin du geste (s).

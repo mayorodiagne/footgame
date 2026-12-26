@@ -105,6 +105,10 @@ function gravure(pad, e, fam) {
   return standard(pad) || e.b > 16 ? GRAVURES[fam === 'autre' ? 'xbox' : fam][e.b] || `Bouton ${e.b + 1}` : `Bouton ${e.b + 1}`;
 }
 
+// Create, View ou − recommence un atelier, sauf si le réglage guidé a donné ce bouton au jeu.
+export const CREATE = 8;
+export function createLibre(profil) { for (const k of BOUTONS) if (profil[k]?.b === CREATE) return false; return true; }
+
 // Libellés d'une manette pour l'aide, les tableaux et les messages. Sans réglage guidé, une manette
 // inconnue est lue comme une manette standard et ses lettres sont une supposition : on montre celles de la famille.
 // pass, shoot, lob et skill : les boutons qui passent, tirent, centrent et jouent en profondeur dans cette disposition.
@@ -118,7 +122,7 @@ export function libelles(pad, profil, disposition = 'fc') {
   if (regle && !p.sprint2) { places.sprint2 = nom('sprint'); places.sprint = '—'; }      // un seul bouton à droite : il sprinte
   const par = (ordre) => places[bouton(disposition, 'attaque', ordre)];
   return {
-    manette: disposition, places, move: 'Stick gauche', ami: p.rx || !regle ? 'Stick droit' : '',
+    manette: disposition, places, refaire: (!pad || standard(pad)) && createLibre(p) ? G[CREATE] : '', move: 'Stick gauche', ami: p.rx || !regle ? 'Stick droit' : '',
     pass: par('passe'), shoot: par('tir'), lob: par('centre'), skill: par('profondeur'), call: places.call, sprint: places.sprint2, pause: p.pause || !regle ? nom('pause') : '—',
   };
 }

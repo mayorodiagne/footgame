@@ -2,7 +2,8 @@
 import { Match } from './sim/match.js';
 import { DT, HALF_L, HALF_W, ACT } from './sim/constants.js';
 import { choosePassTarget, hauteurTir } from './sim/actions.js';
-import { chargePower } from './sim/control.js';
+import { chargePower, viseeAidee } from './sim/control.js';
+import { recommencerAtelier } from './sim/entrainement.js';
 import { GameRenderer } from './render/renderer.js';
 import { planRalenti } from './render/camera.js';
 import { FRAME_SIZE, STRIDE, BALL_AT, F, captureFrame, lerpFrame, ReplayBuffer } from './render/snapshot.js';
@@ -16,7 +17,7 @@ import { Menus } from './ui/menus.js';
 import { loadSettings, addResult } from './ui/storage.js';
 import { mainMenu, pauseMenu, endMenu } from './ui/screens.js';
 import { regleeOuConnue } from './ui/ecrans-manettes.js';
-import { NOMS_TACTILES, momentManette, situation } from './ui/touches.js';
+import { NOMS_TACTILES, momentManette, nomsTactiles, situation } from './ui/touches.js';
 import { installTestApi } from './testapi.js';
 
 const INTRO_TIME = 11;
@@ -49,7 +50,7 @@ class App {
     this.view = new Float32Array(FRAME_SIZE);
     this.boardInfo = { s0: 0, s1: 0, clock: '', banner: '' };
     this.hudOpts = { replaying: false, hideLabels: false };
-    this.viewInfo = { frame: this.view, seats: [], mood: this.mood, replaySide: 1, focusPid: 9, penaltyDir: 1, animDt: undefined };
+    this.viewInfo = { frame: this.view, seats: [], mood: this.mood, replaySide: 1, focusPid: 9, penaltyDir: 1, animDt: undefined, atelier: null };
     this.match = null;
     this.state = 'menu';          // menu, intro, play, pause, replay, end
     this.mode = 'solo';
@@ -105,6 +106,7 @@ class App {
     this.input.onNav = (dir, index) => this.onNav(dir, index);
     this.input.onAppui = (index) => !!this.menus.spec?.capte?.({ type: 'appui', index });
     this.input.onBlur = () => { if (this.state === 'play' || this.state === 'replay' || this.state === 'intro') this.pause(); };
+    this.input.onRefaire = () => this.refaire();
     this.input.onPadChange = (connected, index, pad, servait) => this.padChange(connected, index, pad, servait);
     this.canvas.addEventListener('pointerdown', () => this.skip());
     document.getElementById('hud').addEventListener('pointerdown', () => this.skip());
@@ -112,7 +114,7 @@ class App {
 
   setupTouch() {
     const root = document.getElementById('touch');
-    this.input.buildTouch(root, () => this.pause());
+    this.input.buildTouch(root, () => this.pause(), () => this.refaire());
     this.touchRoot = root;
     this.isTouch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     window.addEventListener('touchstart', () => { this.isTouch = true; this.updateTouch(); }, { passive: true });
@@ -122,11 +124,13 @@ class App {
     const solo = this.match && this.match.seats.length === 1;
     this.touchRoot.hidden = !(this.isTouch && solo && (this.state === 'play' || this.state === 'replay' || this.state === 'intro'));
     document.body.classList.toggle('touching', !this.touchRoot.hidden);
+    document.body.classList.toggle('entrainement', !!this.match?.atelier);
   }
 
   onKey(code, e) {
     if (this.menus.open) { if (!e.repeat && this.menus.spec.capte?.({ type: 'touche', code })) { e.preventDefault(); return; } this.menus.key(code, e); return; }
     if (code === 'Escape') { e.preventDefault(); if (!e.repeat) this.pause(); return; }
+    if (code === 'Backspace' && this.match?.atelier) { e.preventDefault(); if (!e.repeat) this.refaire(); return; }
     if (!e.repeat && SKIP_CODES.has(code)) this.skip();
   }
 
@@ -218,6 +222,8 @@ class App {
     this.acc = 0;
     this.lastPhase = '';
     this.goalHandled = false;
+    this.posee = match.atelier ? match.atelier.pose : 0;
+    this.viewInfo.atelier = match.atelier;
     this.endShown = false;
     this.halfShown = false;
     this.commentator.reset(match);
@@ -246,7 +252,7 @@ class App {
   config(mode) {
     const s = this.settings.setup;
     const team = s.team;
-    const humans = mode === 'solo' ? [{ team }]
+    const humans = mode === 'solo' || mode === 'entrainement' ? [{ team }]
       : mode === 'duel' ? [{ team }, { team: 1 - team }]
         : mode === 'coop' ? [{ team }, { team }]
           : s.players === 2 ? [{ team }, { team: 1 - team }] : [{ team }];
@@ -266,6 +272,7 @@ class App {
     if (sources.length > 1) for (const s of [0, 1]) if (/^pad/.test(sources[s]) && !this.input.connectedPads().some((p) => `pad${p.index}` === sources[s])) this.auClavier(this.input.sources, s, null, +sources[s].slice(3));
     this.lastStart = { mode, sources: sources.slice() };
     const cfg = { ...this.config(mode), ...options };
+    if (cfg.humans) cfg.humans = cfg.humans.map((h, i) => ({ passes: this.settings.passes[i], gardien: this.settings.gardien, ...h }));
     this.demo = false;
     this.menus.hide();
     this.commentator.stop();
@@ -280,6 +287,24 @@ class App {
     if (mode === 'shootout' || options.skipIntro) this.kickOff();
     else this.startIntro();
     this.updateTouch();
+  }
+
+  // Terrain d'entraînement : un atelier (sim/entrainement.js), sans entrée des joueurs, sans commentaires, sans bilan.
+  startAtelier(cle) { this.atelier = cle; this.startMatch('entrainement', ['all'], { skipIntro: true, atelier: cle, offside: false }); }
+
+  // Remet l'atelier en place, tout de suite.
+  refaire() {
+    if (this.state !== 'play' || !this.match.atelier) return;
+    recommencerAtelier(this.match);
+    this.input.clear();
+  }
+
+  pauseAtelier() { pauseMenu(this); }
+
+  // Réglages d'un joueur changés dans les Options : ils valent tout de suite, même pendant un match.
+  reglerJoueurs() {
+    if (this.demo || !this.match) return;
+    this.match.seats.forEach((s, i) => { s.passes = this.settings.passes[i]; s.gardien = this.settings.gardien; if (s.gardien !== 'manuel') s.gants = false; });
   }
 
   startIntro() {
@@ -325,7 +350,7 @@ class App {
 
   kickOff() {
     this.state = 'play';
-    this.commentator.kickoff();
+    if (!this.match.atelier) this.commentator.kickoff();
     this.hud.overlay('');
     this.audio.stopMusic();
     this.renderer.director.cut('broadcast');
@@ -364,6 +389,7 @@ class App {
 
   restart() {
     const l = this.lastStart;
+    if (l.mode === 'entrainement') { this.startAtelier(this.atelier); return; }
     this.commentator.stop();
     this.audio.suspend(false);
     this.speech.pause(false);
@@ -423,6 +449,7 @@ class App {
     const m = this.match, a = this.audio;
     if (e.type === 'goal' || e.type === 'so_goal') { this.mood.goal(e.team); this.goalHandled = false; }
     if (this.demo) return;
+    if (m.atelier) { this.bruitAtelier(m, e); return; }
     this.hud.onEvent(m, e);
     this.commentator.onEvent(m, e);
     if (KICK_EVENTS[e.type] !== undefined) a.kick(KICK_EVENTS[e.type]);
@@ -466,6 +493,16 @@ class App {
     }
   }
 
+  // À l'entraînement : le bruit du ballon et des gestes, sans commentaires, sans bandeaux et sans clameur.
+  bruitAtelier(m, e) {
+    const a = this.audio;
+    if (KICK_EVENTS[e.type] !== undefined) a.kick(KICK_EVENTS[e.type]);
+    if (e.type === 'post') a.post();
+    else if (e.type === 'foul') a.whistle('short');
+    else if (e.type === 'save' || e.type === 'claim') { if (m.holder >= 0) a.bounce(6); else a.kick(0.5); }
+    this.secousse(m, e);
+  }
+
   // La manette répond aux gestes de son joueur, au poteau et aux buts.
   secousse(m, e) {
     for (let i = 0; i < m.seats.length; i++) {
@@ -478,6 +515,8 @@ class App {
 
   afterStep() {
     const m = this.match;
+    // L'atelier vient de se remettre en place : un nouveau plan, pas une caméra qui traverse le terrain.
+    if (m.atelier && m.atelier.pose !== this.posee) { if (this.posee) this.renderer.fondu(); this.posee = m.atelier.pose; this.renderer.director.cut('broadcast'); }
     if (m.phase !== this.lastPhase) {
       this.onPhase(m.phase, this.lastPhase);
       this.lastPhase = m.phase;
@@ -643,7 +682,7 @@ class App {
     const match = this.match;
     if (!paused) {
       this.mood.update(dt, match);
-      if (!this.demo) this.commentator.update(dt, this.state === 'play' ? match : null);
+      if (!this.demo && !match.atelier) this.commentator.update(dt, this.state === 'play' ? match : null);
     }
     this.audio.update(this.mood, !this.demo && !paused);
     this.renderer.crowd.chants = this.audio.rythme(this.chants);
@@ -660,7 +699,7 @@ class App {
     const board = this.boardInfo;
     board.s0 = match.score[0]; board.s1 = match.score[1];
     board.clock = match.period === 5 ? `TAB ${match.so.score[0]}-${match.so.score[1]}` : `${String(Math.floor(match.clock / 60)).padStart(2, '0')}'`;
-    board.banner = this.state === 'replay' ? 'RALENTI' : match.phase === 'goal' ? 'BUT !' : '';
+    board.banner = match.atelier ? 'ENTRAÎNEMENT' : this.state === 'replay' ? 'RALENTI' : match.phase === 'goal' ? 'BUT !' : '';
     this.renderer.stadium.updateScreen(board);
     this.renderer.render(animDt, this.view, view);
     if (!this.demo) {
@@ -668,9 +707,10 @@ class App {
       opts.replaying = this.state === 'replay';
       opts.hideLabels = this.state === 'intro' || match.phase === 'halftime';
       this.hud.update(animDt, match, this.renderer, this.view, opts);
+      this.hud.updateAtelier(animDt, match, this.input.sources, !this.touchRoot.hidden);
       this.hud.updateHint(match, this.input.sources, this.state === 'play', !this.touchRoot.hidden);
       this.hud.updateAide(animDt, match, this.input.sources, this.state === 'play', !this.touchRoot.hidden);
-      if (!this.touchRoot.hidden) this.input.nommerTactile(this.touchRoot, NOMS_TACTILES[situation(match, match.seats[0])] || this.input.nomsTactiles || NOMS_TACTILES.attaque);
+      if (!this.touchRoot.hidden) this.input.nommerTactile(this.touchRoot, nomsTactiles(situation(match, match.seats[0]), match.seats[0].gardien) || this.input.nomsTactiles || NOMS_TACTILES.attaque);
     }
   }
 
@@ -699,7 +739,7 @@ class App {
         let dx = seat.prev.x, dz = seat.prev.z;
         if (Math.hypot(dx, dz) < 0.12) { dx = Math.cos(p.facing); dz = Math.sin(p.facing); }
         const l = Math.hypot(dx, dz) || 1;
-        const t = choosePassTarget(m, p, dx / l, dz / l, 0.12, p.sprint);
+        const t = seat.passes === 'manuelle' ? -1 : viseeAidee(m, seat, p, choosePassTarget(m, p, dx / l, dz / l, 0.12, p.sprint), dx / l, dz / l);
         if (t >= 0) { hx = this.view[t * STRIDE]; hz = this.view[t * STRIDE + 1]; }
       }
       if (m.phase === 'setpiece' && m.sp.taker === seat.pid) {

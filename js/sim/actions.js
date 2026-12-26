@@ -1,6 +1,6 @@
 // Gestes avec le ballon : passes assistées, tirs, centres, têtes, tacles, gestes techniques.
 import { DT, HALF_L, HALF_W, GOAL_HALF_W, GRAVITY, ACT, KICK } from './constants.js';
-import { clamp, len, segDist, angleDiff } from '../core/math.js';
+import { clamp, len, lerp, segDist, angleDiff } from '../core/math.js';
 import { controlTouch, deflectTouch } from './possession.js';
 import { foulCheck } from './rules.js';
 import { glissade, glisser, piquer, pose, tendreLaJambe, toucherTacle } from './defense.js';
@@ -246,7 +246,8 @@ function groundSpeed(m, D, ve) {
 }
 
 // Passe au sol. `targetId` peut valoir -1 (ballon dans l'espace selon la direction).
-export function doPass(m, p, targetId, dx, dz, power, through, driven = false) {
+// `aide` : 1, le ballon va où le jeu l'a calculé ; moins, il part d'autant vers le point visé par le joueur.
+export function doPass(m, p, targetId, dx, dz, power, through, driven = false, aide = 1) {
   const d0 = m.dir(p.team);
   const b = m.ball;
   let tx, tz;
@@ -269,8 +270,9 @@ export function doPass(m, p, targetId, dx, dz, power, through, driven = false) {
       t = D / ((groundSpeed(m, D, ve) + ve) * 0.5);
     }
     if (through) { tx = clamp(tx, -HALF_L + 6, HALF_L - 6); }
+    if (aide < 1) { const D = 9 + power * 30 + (through ? 7 : 0); tx = lerp(b.x + dx * D, tx, aide); tz = lerp(b.z + dz * D, tz, aide); }
   } else {
-    const D = 9 + power * 30;
+    const D = 9 + power * 30 + (through && aide < 1 ? 7 : 0);
     tx = b.x + dx * D; tz = b.z + dz * D;
   }
   tx = clamp(tx, -HALF_L + 0.8, HALF_L - 0.8);
@@ -337,10 +339,10 @@ export function inCrossZone(m, p) {
 }
 
 // Touche H / M en attaque : centre depuis les ailes, sinon passe lobée.
-export function doLob(m, p, targetId, dx, dz, power, forceCross = false, course = false) {
+export function doLob(m, p, targetId, dx, dz, power, forceCross = false, course = false, aide = 1) {
   const d0 = m.dir(p.team);
   const b = m.ball;
-  const cross = forceCross || inCrossZone(m, p);
+  const cross = forceCross || (inCrossZone(m, p) && aide > 0);
   let q = null, tx, tz, T, endY, curl = 0, type = 'lob';
   if (cross) {
     type = 'cross';
@@ -365,6 +367,7 @@ export function doLob(m, p, targetId, dx, dz, power, forceCross = false, course 
       T = clamp(0.55 + D * 0.028, 0.8, 2.1);
       // `course` : par-dessus la défense, devant lui.
       tx = q.x + q.vx * T * 0.8 + d0 * (course ? 7 : 1.5); tz = q.z + q.vz * T * 0.8;
+      if (aide < 1) { const L = 14 + power * 36; tx = lerp(b.x + dx * L, tx, aide); tz = lerp(b.z + dz * L, tz, aide); }
     } else {
       const D = 14 + power * 36;
       tx = b.x + dx * D; tz = b.z + dz * D;
@@ -397,7 +400,8 @@ export const hauteurTir = (power) => (power < 0.34 ? 0.15 + power : power < 0.75
 export const ZONE_TIR = 35;      // au-delà (ou dos au but), la touche tir est une longue frappe
 
 // Frappe. `aimZ` : point visé sur la ligne de but (m) ; `power` 0..1 ; `finesse` : enroulé.
-export function doShot(m, p, aimZ, power, finesse, kind = 'foot') {
+// `rasant` : second appui sur Tir, le ballon reste au ras du sol.
+export function doShot(m, p, aimZ, power, finesse, kind = 'foot', rasant = false) {
   const chip = kind === 'chip';
   const d0 = m.dir(p.team);
   const b = m.ball;
@@ -470,7 +474,9 @@ export function doShot(m, p, aimZ, power, finesse, kind = 'foot') {
   if (!chip) vy = Math.min(vy, speed * (power < 0.15 ? 0 : 0.05 + 0.32 * power));
   vy += errV * speed;
   if (!chip && (power < 0.15 || (ty < 0.5 && dist < 16)) && b.y < 0.3) vy = Math.max(0, errV * speed * (power < 0.15 ? 0.3 : 1)) + (power < 0.15 ? 0 : 0.4);
-  b.kick(vx, vy, vz, curl, dip);
+  b.kick(vx, rasant ? auSol(m) : vy, vz, curl, rasant ? 0 : dip);
+  m.shot.rasable = false; m.shot.force = power;
+  if (rasant && power > TROP) devier(m, b);
 
   m.pass.active = false;
   m.receiver = -1;
@@ -482,6 +488,52 @@ export function doShot(m, p, aimZ, power, finesse, kind = 'foot') {
   if (onTarget) { m.stats[p.team].onTarget++; p.onTarget++; }
   if (sinceRestart === 'penalty') m.emit('penaltyshot', p.team, p.id, -1, onTarget ? 1 : 0);
   m.emit('shot', p.team, p.id, -1, Math.round(dist), b.x, b.z);
+  return true;
+}
+
+// Tir rasant. Le ballon part au pied à peine le bouton relâché : le second appui compte encore juste après, tant qu'il n'a pas quitté
+// le joueur. Il garde sa direction et sa vitesse, il ne monte plus.
+const RASER = 0.11;           // après la frappe (s)
+const auSol = (m) => m.rng.range(0.2, 1.1);
+const devier = (m, b) => { const a = m.rng.range(-0.14, 0.14), c = Math.cos(a), s = Math.sin(a), x = b.vx; b.vx = x * c - b.vz * s; b.vz = x * s + b.vz * c; };      // trop fort : au sol non plus, il ne va pas où l'on veut
+export function raser(m, p) {
+  if (p.plan) { if (!p.plan.tir) return false; p.plan.tir.rasant = true; return true; }
+  const s = m.shot, b = m.ball;
+  if (!s.active || !s.rasable || s.by !== p.id || s.t > RASER || m.lastTouch !== p.id || b.goalSide || b.outKind) return false;
+  s.rasable = false;
+  b.vy = Math.min(b.vy, b.y > 0.3 ? -0.6 : auSol(m)); b.dip = 0;
+  if (s.force > TROP) devier(m, b);
+  const on = predictOnTarget(m, m.dir(p.team));
+  if (on !== s.onTarget) { const d = on ? 1 : -1; s.onTarget = on; m.stats[p.team].onTarget += d; p.onTarget += d; }
+  return true;
+}
+
+// Feinte de tir ou de centre : il arme, et ne frappe pas. Un défenseur de l'ordinateur devant lui tend la jambe, le gardien
+// peut se figer. Répétée, elle trompe de moins en moins.
+const MORD = [0.8, 0.6, 0.42], FIGE = [0.6, 0.4, 0.25];      // Amateur, Pro, Légende
+export function feinter(m, p, type) {
+  const b = m.ball, tir = type === 'shoot', d0 = m.dir(p.team);
+  if (m.owner !== p.id || m.locked(p) || p.action === ACT.FEINTE || p.plan || len(b.x - p.x, b.z - p.z) > 1.75 || b.y > 0.6) return false;
+  const gx = d0 * HALF_L - p.x, gz = -p.z, g = len(gx, gz) || 1, but = tir && g < ZONE_TIR;
+  const dx = but ? gx / g : Math.cos(p.facing), dz = but ? gz / g : Math.sin(p.facing);
+  m.setAction(p, ACT.FEINTE, 0.36, dx, dz);
+  p.actionY = tir ? 1 : 0; p.contact = 0.2;
+  p.feinteN = m.time - p.feinteT < 5 ? p.feinteN + 1 : 0; p.feinteT = m.time;
+  const cru = (tir && !but ? 0.4 : 1) / (1 + p.feinteN);
+  let mordu = -1;
+  for (let i = (1 - p.team) * 11; i < (1 - p.team) * 11 + 11; i++) {
+    const o = m.players[i];
+    if (o.sentOff || o.human >= 0 || o.action !== ACT.NONE || o.stun > 0) continue;
+    const x = o.x - p.x, z = o.z - p.z, d = len(x, z) || 1, id = m.diff[o.team].id;
+    if (o.role === 'GK') { if (but && g < 25 && m.rng.chance(FIGE[id] * cru)) o.stun = 0.4; continue; }
+    if (d > 5 || (x * dx + z * dz) / d < -0.2 || !m.rng.chance(MORD[id] * cru * (d < 2.2 ? 1 : d < 3.5 ? 0.8 : 0.45))) continue;
+    m.setAction(o, ACT.TACKLE, 0.42, -x / d, -z / d);
+    o.resolved = true;            // la jambe est tendue vers rien : ni tacle, ni faute
+    o.vx *= 0.4; o.vz *= 0.4;
+    o.stun = 0.45; o.tackleCd = Math.max(o.tackleCd, 0.6); o.touchCd = Math.max(o.touchCd, 0.35);
+    mordu = o.id;
+  }
+  m.emit('feinte', p.team, p.id, mordu, tir ? 1 : 0);
   return true;
 }
 
@@ -552,7 +604,7 @@ export function doHeader(m, p, mode, aimZ, vers = -1) {
   if (mode === 'shot') {
     m.pass.active = false;
     const on = predictOnTarget(m, d0);
-    m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = false;
+    m.shot.active = true; m.shot.by = p.id; m.shot.team = p.team; m.shot.t = 0; m.shot.onTarget = on; m.shot.blocked = m.shot.rasable = false;
     m.stats[p.team].shots++; p.shots++;
     if (on) { m.stats[p.team].onTarget++; p.onTarget++; }
     m.emit('shot', p.team, p.id, -1, Math.round(al), b.x, b.z);

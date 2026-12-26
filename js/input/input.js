@@ -2,7 +2,7 @@
 // Produit pour chaque joueur un état abstrait lu par la simulation.
 import { StickClavier, inclinaison } from './stick.js';
 import { BOUTONS_JEU, Traducteur } from './dispositions.js';
-import { ACTIONS, ORIGINE, creerEtatManette, lireManette, libelles, nomManette, vibrer } from './manettes.js';
+import { ACTIONS, CREATE, ORIGINE, createLibre, creerEtatManette, lireManette, libelles, nomManette, vibrer } from './manettes.js';
 
 export const KEYSETS = [
   {
@@ -17,8 +17,8 @@ export const KEYSETS = [
 
 // Libellés tels qu'ils apparaissent sur un clavier français.
 export const KEY_LABELS = [
-  { move: 'Z Q S D', up: 'Z', down: 'S', left: 'Q', right: 'D', pass: 'F', shoot: 'G', lob: 'H', skill: 'R', call: 'E', sprint: 'Maj gauche' },
-  { move: 'Flèches', up: '↑', down: '↓', left: '←', right: '→', pass: 'K', shoot: 'L', lob: 'M', skill: 'O', call: 'I', sprint: 'Maj droite' },
+  { refaire: 'Retour arrière', move: 'Z Q S D', up: 'Z', down: 'S', left: 'Q', right: 'D', pass: 'F', shoot: 'G', lob: 'H', skill: 'R', call: 'E', sprint: 'Maj gauche' },
+  { refaire: 'Retour arrière', move: 'Flèches', up: '↑', down: '↓', left: '←', right: '→', pass: 'K', shoot: 'L', lob: 'M', skill: 'O', call: 'I', sprint: 'Maj droite' },
 ];
 export const TOUCH_LABELS = { move: 'Stick', pass: 'Passe', shoot: 'Tir', lob: 'Centre', skill: 'Geste', call: 'Appel', sprint: 'Sprint' };
 
@@ -83,6 +83,7 @@ export class InputManager {
     this.onNav = null;             // navigation manette : 'up','down','left','right','ok','back','start'
     this.onBlur = null;
     this.onPadChange = null;
+    this.onRefaire = null;         // Create, View ou − : recommencer l'atelier
     this.onAppui = null;           // un bouton quelconque d'une manette : (index)
 
     window.addEventListener('keydown', (e) => this.keyDown(e));
@@ -186,6 +187,9 @@ export class InputManager {
         this.onNav && this.onNav(dir, pad.index);
       }
       e.dir = dir;
+      const refaire = pad.mapping === 'standard' && !!pad.buttons[CREATE]?.pressed && createLibre(P);
+      if (refaire && !e.refaire) this.onRefaire && this.onRefaire();
+      e.refaire = refaire;
       if (front.pause) this.onNav && this.onNav('start', pad.index);
       if (front.pass) this.onNav && this.onNav('ok', pad.index);
       if (front.shoot) this.onNav && this.onNav('back', pad.index);
@@ -278,13 +282,14 @@ export class InputManager {
     if (this.nomsTactiles === noms) return;
     this.nomsTactiles = noms;
     for (const b of root.querySelectorAll('.pads button')) {
-      const [nom, petit] = noms[b.dataset.a];
+      const [nom, petit] = noms[b.dataset.a] || [''];
+      b.classList.toggle('inactif', !nom);
       b.innerHTML = nom + (petit ? `<small>${petit}</small>` : '');
     }
   }
 
   // Commandes tactiles (mode 1 joueur).
-  buildTouch(root, onPause) {
+  buildTouch(root, onPause, onRefaire) {
     root.innerHTML = `
       <div class="stick"><div class="knob"></div></div>
       <div class="pads">
@@ -295,7 +300,8 @@ export class InputManager {
         <button data-a="pass">Passe<small>changer</small></button>
         <button data-a="sprint">Sprint</button>
       </div>
-      <button class="pausebtn" aria-label="Pause">❚❚</button>`;
+      <button class="pausebtn" aria-label="Pause">❚❚</button>
+      <button class="refairebtn">Recommencer</button>`;
     const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
     let id = null;
     const move = (e) => {
@@ -321,5 +327,6 @@ export class InputManager {
       b.addEventListener('pointerleave', off);
     }
     root.querySelector('.pausebtn').addEventListener('click', onPause);
+    root.querySelector('.refairebtn').addEventListener('click', onRefaire);
   }
 }

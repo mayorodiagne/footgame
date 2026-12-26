@@ -211,12 +211,14 @@ ul.manettes li span { opacity: 0.8; font-size: 13.5px; }
 #touch .pads button { position: absolute; width: 66px; height: 66px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.55); background: rgba(8, 14, 28, 0.55); color: #fff; font: 700 14px var(--cond); padding: 0; pointer-events: auto; touch-action: none; }
 #touch .pads button small { display: block; font-weight: 400; font-size: 9px; opacity: 0.7; }
 #touch .pads button.on { background: rgba(255, 212, 0, 0.75); color: #111; }
+#touch .pads button.inactif { opacity: 0.25; }
 #touch [data-a=pass] { right: 0; bottom: 36px; }
 #touch [data-a=shoot] { right: 70px; bottom: 0; }
 #touch [data-a=lob] { right: 46px; bottom: 82px; }
 #touch [data-a=sprint] { right: 142px; bottom: 40px; }
 #touch [data-a=skill] { right: 128px; bottom: 118px; width: 54px !important; height: 54px !important; }
 #touch [data-a=call] { right: 0; bottom: 128px; width: 54px !important; height: 54px !important; }
+@media (max-width: 371px) { #touch [data-a=sprint] { right: 130px; } }      /* écran très étroit : il ne mord pas sur le stick */
 #touch .pausebtn { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.5); background: rgba(8, 14, 28, 0.7); color: #fff; pointer-events: auto; }
 body.touching #minimap { bottom: auto; top: 62px; left: auto; right: 10px; transform: none; width: 118px; height: 77px; }
 body.touching #banner { bottom: 215px; }
@@ -308,3 +310,23 @@ body.touching #hint div { white-space: normal; text-align: center; text-wrap: ba
 @keyframes rise { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
 @keyframes pop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes blink { 50% { opacity: 0.55; } }
+
+/* ---------- Terrain d'entraînement ---------- */
+#hud.entraine #score { display: none; }
+#atelier { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 16px; width: 372px; max-width: calc(100vw - 32px); padding: 9px 14px 10px; border-radius: 8px; border-left: 4px solid var(--gold); font-family: var(--font); font-size: 13px; line-height: 1.55; }
+#atelier .nom { display: block; font-family: var(--cond); font-size: 20px; text-transform: uppercase; letter-spacing: 0.05em; }
+#atelier .note { display: inline-block; margin: 5px 0 1px; padding: 2px 10px; border-radius: 4px; font-family: var(--cond); font-size: 18px; font-weight: 800; background: var(--red); color: #fff; }
+#atelier .note.ok { background: #46e38a; color: #06210f; }
+#atelier .note.vieille { background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
+#atelier .note:empty { display: none; }
+#atelier small { display: block; margin-top: 4px; opacity: 0.7; font-size: 12px; }
+#atelier small:empty { display: none; }
+#touch .refairebtn { display: none; position: absolute; top: max(12px, env(safe-area-inset-top)); right: 62px; height: 42px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.5); background: rgba(8, 14, 28, 0.6); color: #fff; font: 700 14px var(--cond); pointer-events: auto; touch-action: none; }
+body.entrainement #touch .refairebtn { display: block; }
+@media (max-width: 720px), (max-height: 520px) {
+  #atelier { top: 8px; left: 8px; width: 288px; max-width: calc(100vw - 206px); padding: 5px 10px 6px; font-size: 11px; line-height: 1.4; }
+  #atelier .nom { font-size: 15px; }
+  #atelier .note { font-size: 14px; margin-top: 3px; }
+}
+/* Téléphone debout : la consigne à gauche de la petite carte. */
+@media (max-width: 480px) { #atelier { top: 62px; max-width: none; width: auto; right: 138px; } }

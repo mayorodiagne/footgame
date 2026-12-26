@@ -117,7 +117,8 @@ function updateKeeper(m, k, t) {
       gk.threat = true;
       const soft = m.shot.by >= 0 && m.players[m.shot.by].human >= 0 ? diff.vsHuman : null;
       // Le gardien d'une équipe dirigée garde ses réflexes : c'est le joueur qui défend devant lui.
-      const reflexe = diff.vsHuman?.gardien && m.seats.some((q) => q.team === k.team) ? diff.vsHuman.gardien : m.seats.length ? diff.keeperReact : diff.reflexeIA ?? diff.keeperReact;
+      const V = diff.vsHuman, face = V?.contreIA !== undefined && !m.seats.some((q) => q.team !== k.team);
+      const reflexe = V?.gardien && m.seats.some((q) => q.team === k.team) ? (face ? V.contreIA : V.gardien) : m.seats.length ? diff.keeperReact : diff.reflexeIA ?? diff.keeperReact;
       gk.react = Math.max(0.07, reflexe * (1 + 0.25 * m.rng.gauss()) - (k.attrs.keep - 82) * 0.004) + (soft ? soft.keeperReact : 0);
       // Surpris en pleine course, il doit d'abord freiner : coûteux de près, presque rien de loin. Arrêté à temps sur ses
       // appuis (l'attaquant armait), il est prêt.

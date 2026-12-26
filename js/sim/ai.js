@@ -11,6 +11,7 @@ import {
 import { marqueur, contourner } from './defense.js';
 import { rejoindre, tenirLeRythme } from './conduite.js';
 import { suivreOrdre, libre } from './partenaire.js';
+import { figurant } from './entrainement.js';
 
 // Tentatives de tacle par seconde, à portée : ballon découvert, ballon protégé.
 const SEUL = [4.5, 4, 3.8];      // le joueur plus près que ça du ballon s'en occupe ; sinon un partenaire presse (m)
@@ -43,6 +44,7 @@ export function updateAI(m) {
     if (p.human >= 0 && (phase === 'play' || phase === 'setpiece')) continue;
     // Partenaire commandé par un joueur : il obéit avant tout.
     if (p.ai.ordre && suivreOrdre(m, p)) continue;
+    if (m.atelier && phase === 'play' && figurant(m, p)) { if (m.owner !== p.id) holdSpot(m, p); continue; }
     if (phase === 'play') {
       if (m.owner === p.id) driveCarrier(m, p);
       else steer(m, p);
@@ -293,7 +295,10 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
       team.presser = best; team.lastPresser = best; used[best] = 1;
       m.players[best].ai.job = 'press';
     }
-    const two = team.pressRequest > 0 || (diff.pressers > 1 && ballU < 0.45) || ballU < -0.68;
+    // Contre un joueur, la défense Pro de l'ordinateur se laisse attirer : un second défenseur vient aider sur le porteur et laisse un homme
+    // libre. Pas en face à face : la défense y est celle d'un joueur.
+    const attire = diff.vsHuman.attire !== undefined && ballU < diff.vsHuman.attire && m.seats.length > 0 && !m.seats.some((q) => q.team === t);
+    const two = team.pressRequest > 0 || (diff.pressers > 1 && ballU < 0.45) || ballU < -0.68 || attire;
     // Pressing d'équipe : un homme de plus, sur l'autre solution de passe.
     let prise = null;
     for (let n = two ? team.equipe > 0 ? 2 : 1 : 0; n > 0; n--) {

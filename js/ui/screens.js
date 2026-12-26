@@ -4,6 +4,8 @@ import { DIFFICULTY_NAMES } from '../sim/constants.js';
 import { MODE_NAMES, saveSettings } from './storage.js';
 import { AIDES, conseils, tableau } from './touches.js';
 import { PAS_VUE, manettesMenu, rejoindreMenu } from './ecrans-manettes.js';
+import { PASSES, GARDIENS } from '../sim/control.js';
+import { PASSES_NOMS, entrainementMenu, pauseAtelier } from './entrainement.js';
 
 const DURATIONS = [4, 6, 10].map((v) => ({ value: v, label: `${v} minutes` }));
 const DIFFS = DIFFICULTY_NAMES.map((label, value) => ({ value, label }));
@@ -24,6 +26,7 @@ export function mainMenu(app) {
       { label: '2 joueurs : face à face', hint: 'Chacun son équipe', onSelect: () => setupMenu(app, 'duel') },
       { label: '2 joueurs : en équipe', hint: 'Ensemble contre l\'ordinateur', onSelect: () => setupMenu(app, 'coop') },
       { label: 'Tirs au but', hint: 'La séance, à 1 ou 2', onSelect: () => setupMenu(app, 'shootout') },
+      { label: 'Entraînement', hint: 'Six ateliers courts', onSelect: () => entrainementMenu(app, () => mainMenu(app)) },
       { label: 'Commandes', onSelect: () => commandsMenu(app, () => mainMenu(app)) },
       { label: 'Options', onSelect: () => optionsMenu(app, () => mainMenu(app)) },
       { label: 'Bilan', onSelect: () => recordMenu(app) },
@@ -74,7 +77,7 @@ function availableDevices(app) {
 }
 
 // Une colonne de touches par commande, puis ce qu'elles font en attaque, en défense et avec le gardien.
-export const keyTable = (app, sources) => tableau(colonnes(app, sources));
+export const keyTable = (app, sources) => tableau(colonnes(app, sources), app.settings.gardien);
 
 function colonnes(app, sources) {
   const seul = sources.length === 1;
@@ -179,6 +182,8 @@ export function optionsMenu(app, back, keep = false) {
       source, ...listen,
       choice('Sous-titres', st, 'subtitles', [{ value: true, label: 'Activés' }, { value: false, label: 'Désactivés' }], save),
       choice('Qualité graphique', st, 'quality', [{ value: 'low', label: 'Basse' }, { value: 'medium', label: 'Moyenne' }, { value: 'high', label: 'Haute' }], (v) => { app.renderer.setQuality(v); save(); }),
+      ...[0, 1].map((i) => choice(`Aide aux passes, joueur ${i + 1}`, st.passes, i, PASSES.map((value) => ({ value, label: PASSES_NOMS[value] })), () => { app.reglerJoueurs(); save(); })),
+      choice('Gardien', st, 'gardien', GARDIENS.map((value) => ({ value, label: { auto: 'Automatique', aide: 'Aidé', manuel: 'Manuel' }[value] })), () => { app.reglerJoueurs(); save(); }),
       choice('Aide aux touches', st, 'aide', AIDES, (v) => { app.hud.mode = v; save(); }),
       { label: 'Manettes', hint: 'Bluetooth, essai, vibrations', onSelect: () => manettesMenu(app, () => optionsMenu(app, back)) },
       { label: 'Retour', primary: true, onSelect: back },
@@ -207,6 +212,7 @@ export function recordMenu(app) {
 }
 
 export function pauseMenu(app, note = '') {
+  if (app.match?.atelier) { pauseAtelier(app, note, { commandes: commandsMenu, options: optionsMenu }); return; }
   const self = () => pauseMenu(app);
   const two = app.match && app.match.seats.length > 1;
   app.menus.show({

@@ -29,7 +29,7 @@ export function captureFrame(m, out, off = 0) {
   out[k] = r.x; out[k + 1] = r.z; out[k + 2] = r.facing; out[k + 3] = r.phase;
   out[k + 4] = Math.sqrt(r.vx * r.vx + r.vz * r.vz);
   out[k + 5] = 0; out[k + 6] = r.signalT; out[k + 7] = 1.8; out[k + 8] = r.card;
-  out[k + 9] = r.signal ? 1 : 0; out[k + 10] = 0; out[k + 11] = 0; out[k + 12] = 0; out[k + 13] = 1; out[k + 14] = 0;
+  out[k + 9] = r.signal ? 1 : 0; out[k + 10] = 0; out[k + 11] = 0; out[k + 12] = 0; out[k + 13] = m.atelier ? 0 : 1; out[k + 14] = 0;
   out[k + 15] = 0; out[k + 16] = 0; out[k + 17] = 0; out[k + 18] = -1; out[k + 19] = 1; out[k + 20] = 0;
   const b = m.ball, q = off + BALL_AT;
   out[q] = b.x; out[q + 1] = b.y; out[q + 2] = b.z;

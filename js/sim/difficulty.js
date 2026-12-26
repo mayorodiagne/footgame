@@ -13,8 +13,10 @@ export const DIFFICULTY = [
     id: 1, react: 0.26, decide: 0.24, passErr: 0.042, shotErr: 1.1, noise: 0.16, press: 0.65,
     pressers: 1, standOff: 1.4, commit: 0.4, keeperReact: 0.47, keeperErr: 0.3, runs: 0.65, oneTwo: 0.25,
     through: 0.55, markTight: 0.65, lanes: 0.5, offsideSense: 0.75, shootRange: 21.5, vision: 0.8,
-    // Face à un joueur humain : un peu plus de champ, des duels moins secs.
-    vsHuman: { standOff: 2.2, commit: 0.8, tackle: 0.6, duel: 0.65, keeperReact: 0, keeperErr: 0, gardien: 0.33 },
+    // Face à un joueur humain : un peu plus de champ, des duels moins secs. gardien : réflexes du gardien de l'équipe dirigée (s) ;
+    // contreIA : les mêmes, quand l'adversaire n'a pas de joueur, entre ceux des deux autres niveaux.
+    // attire : jusqu'où un second défenseur monte sur le porteur et laisse un homme libre (0 : sa moitié du terrain, 1 : partout).
+    vsHuman: { standOff: 2.2, commit: 0.8, tackle: 0.6, duel: 0.65, keeperReact: 0, keeperErr: 0, gardien: 0.33, contreIA: 0.27, attire: 0.1 },
   },
   { // Légende
     id: 2, react: 0.11, decide: 0.12, passErr: 0.014, shotErr: 1.1, noise: 0.04, press: 1.0,

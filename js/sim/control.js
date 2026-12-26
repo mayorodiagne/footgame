@@ -3,19 +3,27 @@ import { DT, HALF_L, ACT, KICK } from './constants.js';
 import { clamp, len } from '../core/math.js';
 import {
   canKick, choosePassTarget, doPass, doLob, doShot, doTackle, doSkill, doHeader, inCrossZone, startKick, doLong, ZONE_TIR, frapper, JAUGE_APRES,
+  feinter, raser,
 } from './actions.js';
 import { humanRestart } from './rules.js';
 import { rejoindre, tenirLeRythme } from './conduite.js';
 import { inOwnBox } from './keeper.js';
 import { commanderGardien, poserAuSol, relancerMain, resterDansLaSurface } from './sortie.js';
+import { prendreLesGants, piloterGardien } from './gants.js';
 import { creerAppel, commander, appeler, choisirPartenaire, proteger, serre, tournerLeDos, contenir, receveurPilote } from './partenaire.js';
 import { marquer, occasion } from './defense.js';
 
-export function createSeat(index, team) {
+export const PASSES = ['assistee', 'moyenne', 'manuelle'], GARDIENS = ['auto', 'aide', 'manuel'];
+
+// `options` : aide aux passes et gardien de ce joueur (écran Options).
+export function createSeat(index, team, options = {}) {
   return {
     index, team, pid: team * 11 + 9,
+    passes: PASSES.includes(options.passes) ? options.passes : 'assistee', gardien: GARDIENS.includes(options.gardien) ? options.gardien : 'aide',
+    gants: false,                        // il dirige lui-même son gardien, ballon loin des mains (gants.js)
     prev: { pass: false, shoot: false, lob: false, skill: false, call: false, marque: false, x: 0, z: 0 },
-    charge: '', chargeT: 0, chargeSprint: false, chargeSkill: false, chargeCall: false,
+    charge: '', chargeT: 0, feinte: '', feinteT: 0, arme: 0,      // appui commencé, et Passe pressée par-dessus : ce sera peut-être une feinte
+    chargeSprint: false, chargeSkill: false, chargeCall: false,
     buffer: { type: '', power: 0, t: 0, through: false, driven: false, call: false },
     switchCd: 0, lastManual: -10, lastPid: -1, assist: false, assistX: 0, assistZ: 0,
     lastX: 1, lastZ: 0, lentX: 0, lentZ: 0, initialised: false,
@@ -24,9 +32,14 @@ export function createSeat(index, team) {
     repos: 0, cap: -1, capX: 1, capZ: 0,      // arrêt du porteur (s) ; celui qui a tourné le dos pour protéger, et où il regardait avant
     cible: -1, vise: null, cote: 0,      // pendant l'appui : receveur visé, ou point visé dans le but
     appel: creerAppel(),                 // partenaire commandé
-    jauge: { type: '', power: 0, reste: 0, partie: false, pid: 0 },      // force relâchée, montrée jusqu'à 0,4 s après la frappe
+    jauge: { type: '', power: 0, reste: 0, partie: false, pid: 0, rasant: false },      // force relâchée, montrée jusqu'à 0,4 s après la frappe
   };
 }
+
+// Feinte voulue : Tir ou Centre tenu depuis sept pas au moins quand Passe arrive. Deux boutons pressés à moins de 100 ms l'un de l'autre,
+// c'est un pouce posé sur les deux : lus une fois par image, ils sont à six pas au plus, et le dernier ordre part.
+const POUCE = 0.11;
+const ENSEMBLE = 0.045;     // puis les deux tenus ensemble trois pas (s)
 
 export function chargeDuration(type) { return type === 'shoot' ? 0.85 : 0.7; }
 
@@ -38,7 +51,7 @@ export function chargePower(seat) {
 // Au relâchement, la jauge garde la force du geste jusqu'à la frappe.
 export function retenirForce(seat, type, power, partie = false) {
   const j = seat.jauge;
-  j.type = type; j.power = power; j.partie = partie; j.pid = seat.pid; j.reste = partie ? JAUGE_APRES : 1;
+  j.type = type; j.power = power; j.partie = partie; j.pid = seat.pid; j.reste = partie ? JAUGE_APRES : 1; j.rasant = false;
 }
 
 function otherSeatPid(m, seat) {
@@ -55,6 +68,7 @@ export function assignSeat(m, seat, pid) {
   m.players[pid].human = seat.index;
   m.players[pid].ai.ordre = '';
   seat.assist = false;
+  seat.gants = false;
 }
 
 // Meilleur joueur pour intervenir sur le ballon.
@@ -147,6 +161,7 @@ function autoSwitch(m, seat, input) {
     if (seat.pid !== m.owner && other !== m.owner && claimsFirst(m, seat, m.owner)) assignSeat(m, seat, m.owner);
     return;
   }
+  if (seat.gants && !(m.owner >= 0 && m.players[m.owner].team === seat.team)) return;      // il reste avec son gardien jusqu'à ce qu'il le rende
   if (me.role === 'GK' && m.holder !== seat.pid && !(m.phase === 'setpiece' && m.sp.taker === seat.pid)) {
     const n = bestSwitch(m, seat, true);
     if (n >= 0) assignSeat(m, seat, n);
@@ -227,7 +242,7 @@ function updateSeat(m, seat, input) {
     humanRestart(m, seat, input, pressPass, pressShoot, pressLob, relPass, relShoot, relLob);
     return;
   }
-  if (m.phase !== 'play') { seat.charge = ''; seat.buffer.type = ''; return; }
+  if (m.phase !== 'play') { seat.charge = seat.feinte = ''; seat.buffer.type = ''; return; }
 
   // Possession : équipe du porteur, ou du passeur tant que la passe est en route.
   const attacking = m.holder >= 0 ? m.players[m.holder].team === seat.team
@@ -246,6 +261,16 @@ function updateSeat(m, seat, input) {
   autoSwitch(m, seat, input);
   const p = m.players[seat.pid];
   p.human = seat.index;
+  if (seat.gants) {
+    if (m.holder === p.id || m.owner === p.id) seat.gants = false;      // ballon en main ou au pied : commandes habituelles
+    else {
+      seat.geste = -1; seat.appel.avant = !!input.call;
+      if (pressPass || pressMarque || pressSkill || input.changer) { seat.lastManual = -9; manualSwitch(m, seat); }      // le meilleur, même s'il vient de le quitter
+      else if (input.cx || input.cz) choisirJoueur(m, seat, input.cx, input.cz);
+      if (seat.gants) piloterGardien(m, seat, p, input, ix, iz, (pressShoot && clavier.shoot) || input.tacle || input.glisse);
+      return;
+    }
+  }
 
   // --- Déplacement ---
   // Touche Appel tenue : les directions vont au partenaire, le joueur dirigé se débrouille.
@@ -281,10 +306,27 @@ function updateSeat(m, seat, input) {
   // --- Actions ---
   // Geste, quand on n'a pas le ballon : la touche du gardien. Aussi quand il traîne devant notre but après un contre.
   const aNous = m.owner < 0 && m.holder < 0 && inOwnBox(m, seat.team, m.ball.x, m.ball.z, 4);
-  if ((!attacking || aNous) && !seat.charge) commanderGardien(m, seat, input, pressSkill);
+  if (seat.gardien === 'manuel' && (!attacking || aNous) && !seat.charge && pressSkill && prendreLesGants(m, seat)) return;
+  if ((!attacking || aNous) && !seat.charge && seat.gardien === 'aide') commanderGardien(m, seat, input, pressSkill);
   else if (!input.skill || pressSkill) seat.geste = -1;      // un geste d'attaque n'est pas un ordre au gardien
   if (attacking) {
-    const press = pressPass ? 'pass' : pressShoot ? 'shoot' : pressLob ? 'lob' : '';
+    let press = pressPass ? 'pass' : pressShoot ? 'shoot' : pressLob ? 'lob' : '';
+    // Passe pendant l'appui sur Tir ou sur Centre : il ne frappe pas, il feinte. Dans l'autre sens, il a changé d'avis : il tire.
+    // Le premier relâché aussitôt, c'est un doigt en retard : le second compte seul. Pas encore le ballon, ou la passe en profondeur de la manette : la passe part.
+    if (press) {
+      const deux = press === 'pass' && (seat.charge === 'shoot' || seat.charge === 'lob') && seat.chargeT > POUCE && m.owner === p.id && m.holder !== p.id && !input.profondeur;
+      seat.feinte = deux ? seat.charge : ''; seat.feinteT = 0; seat.arme = seat.chargeT;
+    } else if (seat.feinte) {
+      seat.feinteT += DT;
+      const tenue = !!input[seat.feinte];
+      if (seat.charge && (seat.feinteT > ENSEMBLE || (tenue && !input[seat.charge]))) {
+        // Pas encore le ballon, ou un geste en cours : pas de feinte, le dernier ordre reste.
+        if (feinter(m, p, seat.feinte)) { seat.charge = ''; seat.buffer.type = ''; seat.cible = -1; }
+        seat.feinte = '';
+      } else if (!seat.charge || !tenue) seat.feinte = '';
+    }
+    // Second appui sur Tir, le tir à peine parti : il part au ras du sol.
+    if (press === 'shoot' && !seat.charge && raser(m, p)) { press = ''; seat.jauge.rasant = true; }
     if (press) { seat.charge = press; seat.chargeT = 0; seat.cote = 0; seat.chargeSprint = false; seat.chargeSkill = false; seat.chargeCall = false; }
     if (seat.charge) {
       // Touches de modification : tenues à n'importe quel moment de l'appui.
@@ -296,6 +338,7 @@ function updateSeat(m, seat, input) {
     if (pressSkill && !seat.charge) { if (m.holder === p.id) poserAuSol(m, p); else if (clavier.skill) doSkill(m, p, ix, iz); }
     if ((input.gx || input.gz) && !seat.charge) doSkill(m, p, input.gx, input.gz);
   } else {
+    seat.feinte = '';
     // Touche déjà tenue quand l'adversaire prend le ballon : elle marque aussi.
     if (tient && seat.marque < 0) commencerMarque(m, seat, passe, pressMarque);
     else if (pressMarque) { seat.choix = true; seat.choixT = 0; }
@@ -344,12 +387,12 @@ function updateSeat(m, seat, input) {
 
   // Ce que le joueur prépare, pour qu'il s'arme dès l'appui.
   const cur = m.players[seat.pid];
-  const armed = seat.charge || seat.buffer.type;
+  const armed = seat.feinte || seat.charge || seat.buffer.type;
   if (armed && !cur.plan && cur.action === ACT.NONE) {
     cur.prep = armed === 'pass' ? 1 : armed === 'shoot' ? 2 : 3;
     // Tir en préparation : le côté où il va s'ouvrir (la réalisation s'en sert, pas le jeu).
     if (cur.prep === 2) { const vx = m.dir(cur.team) * HALF_L - cur.x, vz = -cur.z, l = len(vx, vz) || 1; cur.actionX = vx / l; cur.actionZ = vz / l; }
-    cur.prepT = seat.charge ? seat.chargeT : 0.15;
+    cur.prepT = seat.feinte ? seat.arme + seat.feinteT : seat.charge ? seat.chargeT : 0.15;
   }
 }
 
@@ -412,9 +455,37 @@ function seProteger(m, seat, p, input, moving) {
   return false;
 }
 
+// Les directions dirigent un partenaire : elles ne visent pas la passe, elle est pour lui.
+const pourLui = (seat) => seat.appel.promis || (seat.appel.pilote && !seat.appel.stick);
+
 function receveur(m, seat, p, input, dx, dz, power, through) {
-  const t = receveurPilote(m, seat, seat.appel.promis || (seat.appel.pilote && !seat.appel.stick) || len(input.x, input.z) <= 0.12, dx, dz);
-  return t >= 0 ? t : choosePassTarget(m, p, dx, dz, power, through);
+  if (seat.passes === 'manuelle') return -1;
+  const t = receveurPilote(m, seat, pourLui(seat) || len(input.x, input.z) <= 0.12, dx, dz);
+  return t >= 0 && (seat.passes === 'assistee' || pourLui(seat)) ? t : viseeAidee(m, seat, p, t >= 0 ? t : choosePassTarget(m, p, dx, dz, power, through), dx, dz);
+}
+
+// Aide aux passes. Assistée : le jeu choisit le partenaire, la direction et la force. Moyenne : il faut viser à moins de 25° du partenaire,
+// et le ballon part entre ce que le joueur a visé et ce que le jeu aurait fait. Manuelle : direction et force du joueur, rien d'autre.
+export const AIDE = { assistee: 1, moyenne: 0.55, manuelle: 0 };
+const CONE = Math.cos(25 * Math.PI / 180);
+export function viseeAidee(m, seat, p, t, dx, dz) {
+  if (t < 0 || seat.passes === 'assistee') return t;
+  const q = m.players[t], x = q.x - p.x, z = q.z - p.z;
+  return seat.passes === 'moyenne' && (x * dx + z * dz) / (len(x, z) || 1) > CONE ? t : -1;
+}
+
+// Passe dans l'espace sans aide : le partenaire qui y sera le premier va la chercher, et le joueur le dirige.
+function quiYVa(m, p) {
+  m.predict();
+  let best = -1, bs = 4;
+  for (let i = p.team * 11 + 1; i < p.team * 11 + 11; i++) {
+    const q = m.players[i];
+    if (q === p || q.sentOff || q.action === ACT.FALL) continue;
+    const t = m.timeToBall(q);
+    if (t < bs) { bs = t; best = i; }
+  }
+  if (best >= 0) { m.receiver = best; m.receiverT = bs + 1.2; m.pass.active = true; }
+  return best;
 }
 
 // Pendant l'appui : ce que donnerait l'ordre s'il partait maintenant (repères au sol et dans le but).
@@ -422,8 +493,10 @@ function viser(m, seat, p, input) {
   seat.cible = -1;
   if (seat.charge === 'shoot') { if (m.holder !== p.id) { if (!seat.cote) seat.cote = -Math.sign(m.ball.z || 1); seat.vise = viserBut(m, p, input, seat.cote); } return; }
   const [dx, dz] = direction(seat, p, input);
-  if (seat.charge === 'lob' && inCrossZone(m, p)) return;
-  seat.cible = seat.charge === 'pass' ? receveur(m, seat, p, input, dx, dz, chargePower(seat), seat.chargeSprint) : choosePassTarget(m, p, dx, dz, chargePower(seat), seat.chargeSprint);
+  if (seat.charge === 'lob' && inCrossZone(m, p) && seat.passes !== 'manuelle') return;
+  if (m.holder === p.id && seat.passes !== 'assistee') { seat.cible = choosePassTarget(m, p, dx, dz, chargePower(seat), seat.charge !== 'pass' && seat.chargeSprint); return; }
+  seat.cible = seat.charge === 'pass' ? receveur(m, seat, p, input, dx, dz, chargePower(seat), seat.chargeSprint) : viseeAidee(m, seat, p, choosePassTarget(m, p, dx, dz, chargePower(seat), seat.chargeSprint), dx, dz);
+  if (seat.cible < 0 && seat.passes !== 'assistee' && m.holder !== p.id) seat.vise = { but: false };      // une flèche montre où partira le ballon
 }
 
 // Ordre donné : le geste commence tout de suite, le ballon part au contact.
@@ -473,9 +546,12 @@ function execute(m, seat, p, type, power, input, through, driven = false, call =
     // Plus la frappe est appuyée, plus l'élan est ample.
     const timing = call ? KICK.chip : { contact: KICK.shot.contact + power * 0.07, follow: KICK.shot.follow };
     const gx = d0 * HALF_L - p.x, gz = aim - p.z, g = len(gx, gz) || 1;
-    startKick(m, p, ACT.SHOOT, wound(timing, 0.05), gx / g, gz / g, () => { frapper(seat, p); doShot(m, p, aim, power, finesse, kind); });
+    // `tir.rasant` : second appui sur Tir avant le contact ; juste après, voir raser() (actions.js).
+    const tir = { rasant: false };
+    if (startKick(m, p, ACT.SHOOT, wound(timing, 0.05), gx / g, gz / g, () => { frapper(seat, p); if (doShot(m, p, aim, power, finesse, kind, tir.rasant)) m.shot.rasable = !call && !tir.rasant; }) && !call) p.plan.tir = tir;
     return;
   }
+  const aide = AIDE[seat.passes];
   if (type === 'pass') {
     if (m.holder === p.id) {
       // À la main vers le partenaire visé ; en sprint, bras cassé, plus vite et plus loin.
@@ -485,22 +561,23 @@ function execute(m, seat, p, type, power, input, through, driven = false, call =
     }
     const t = seat.cible = receveur(m, seat, p, input, dx, dz, power, through);
     const q = t >= 0 ? m.players[t] : null;
-    const ax = q ? q.x - p.x : dx, az = q ? q.z - p.z : dz, al = len(ax, az) || 1;
+    const ax = q ? q.x - p.x : dx, az = q ? q.z - p.z : dz, al = len(ax, az) || 1, aidee = q && pourLui(seat) ? 1 : aide;
     startKick(m, p, ACT.PASS, wound(driven ? KICK.driven : KICK.pass, 0.05), ax / al, az / al, () => {
       frapper(seat, p);
-      if (!doPass(m, p, t, dx, dz, power, through, driven)) return;
+      if (!doPass(m, p, t, dx, dz, power, through, driven, aidee)) return;
       if (call) oneTwo(m, p);
-      switchToReceiver(m, seat, t);
+      switchToReceiver(m, seat, t < 0 && aide < 1 ? quiYVa(m, p) : t);
     });
     return;
   }
   // Centre ou ballon lobé.
-  const t = seat.cible = inCrossZone(m, p) ? -1 : choosePassTarget(m, p, dx, dz, power, through);
+  const main = m.holder === p.id, brut = aide === 0 && !main;      // le gardien relance toujours avec l'aide
+  const t = seat.cible = brut || inCrossZone(m, p) ? -1 : main ? choosePassTarget(m, p, dx, dz, power, through) : viseeAidee(m, seat, p, choosePassTarget(m, p, dx, dz, power, through), dx, dz);
   startKick(m, p, ACT.LOB, wound(KICK.lob, 0.05), dx, dz, () => {
     frapper(seat, p);
-    if (!doLob(m, p, t, dx, dz, power, false, driven)) return;
+    if (!doLob(m, p, t, dx, dz, power, false, driven, main ? 1 : aide)) return;
     if (call) oneTwo(m, p);
-    switchToReceiver(m, seat, m.receiver);
+    switchToReceiver(m, seat, m.receiver < 0 && aide < 1 && !main ? quiYVa(m, p) : m.receiver);
   });
 }
 

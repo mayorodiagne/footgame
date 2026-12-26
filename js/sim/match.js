@@ -13,6 +13,7 @@ import { updateAI, createTeamAI } from './ai.js';
 import { updateKeepers } from './keeper.js';
 import { creerMains } from './sortie.js';
 import { updateRules, startKickoff, startShootout } from './rules.js';
+import { ouvrirAtelier, suivreAtelier } from './entrainement.js';
 
 export const PRED_N = 36;      // échantillons de trajectoire (un tous les 0,1 s)
 export const PRED_DT = 0.1;
@@ -35,8 +36,9 @@ export class Match {
       drawRule: 'draw',       // 'draw' ou 'et' (prolongation puis tirs au but)
       weather: 'clear',
       night: false,
-      humans: [],             // [{ team: 0|1 }]
+      humans: [],             // [{ team: 0|1, passes: 'assistee'|'moyenne'|'manuelle', gardien: 'auto'|'aide'|'manuel' }]
       shootoutOnly: false,
+      atelier: '',            // terrain d'entraînement (entrainement.js)
       ...config,
     };
     const c = this.config;
@@ -56,7 +58,7 @@ export class Match {
     }
     this.ref = { x: -6, z: 8, vx: 0, vz: 0, facing: 0, phase: 0, signal: 0, signalT: 0, card: 0 };
     this.ai = [createTeamAI(), createTeamAI()];
-    this.seats = c.humans.map((h, i) => createSeat(i, h.team));
+    this.seats = c.humans.map((h, i) => createSeat(i, h.team, h));
     if (this.seats.length > 1 && this.seats[0].team === this.seats[1].team) this.seats[1].pid++;      // à deux dans la même équipe : jamais le même joueur
     this.inputs = [NO_INPUT, NO_INPUT];
 
@@ -90,7 +92,9 @@ export class Match {
     this.lastHeader = -9;
     resetPossession(this);
 
-    if (c.shootoutOnly) startShootout(this);
+    this.atelier = null;
+    if (c.atelier) ouvrirAtelier(this, c.atelier);
+    else if (c.shootoutOnly) startShootout(this);
     else startKickoff(this, 0, true);
   }
 
@@ -103,7 +107,7 @@ export class Match {
       mx: 0, mz: 0, sprint: false, stamina: 1, phase: 0,
       trapT: 0, action: ACT.NONE, actionT: 0, actionDur: 0, actionX: 0, actionZ: 0, actionY: 0, resolved: false,
       contact: 0, plan: null, striking: false, prep: 0, prepT: 0,
-      piedT: 0, piedAge: 9, piedNature: '', pose: false,      // conduite : temps avant la prochaine touche, temps depuis la dernière
+      feinteT: -9, feinteN: 0, piedT: 0, piedAge: 9, piedNature: '', pose: false,      // conduite : temps avant la prochaine touche, temps depuis la dernière
       touchCd: 0, kickCd: 0, tackleCd: 0, stun: 0, tackleLoad: 0, tackleRep: 0, elan: 0, marque: -9, vite: -9, essouffle: false, face: 0, faceT: -9, abri: 0, abriT: -9, abriFin: false, regard: -1, colle: 0, volte: -9, attendT: -9, evite: -1, attendVu: -9,
       yellow: 0, sentOff: false, human: -1,
       goals: 0, assists: 0, shots: 0, onTarget: 0, passOk: 0, tackles: 0, saves: 0, fouls: 0,
@@ -186,7 +190,7 @@ export class Match {
       updateTackles(this);
       updatePossession(this);
     }
-    updateRules(this);
+    if (this.atelier) suivreAtelier(this); else updateRules(this);
   }
 
   predict() {
@@ -214,7 +218,7 @@ export class Match {
     let top = this.maxSpeed(p, p.sprint && p.stamina > 0.02 && len(p.mx, p.mz) > 0.4);
     if (this.owner === p.id) top *= 0.93 + (p.attrs.tech - 75) * 0.002;      // les plus adroits perdent moins de vitesse ballon au pied
     if (p.stun > 0) top *= 0.45;
-    if (p.action === ACT.SHOOT || p.action === ACT.PASS || p.action === ACT.LOB) top *= 0.75;
+    if (p.action === ACT.SHOOT || p.action === ACT.PASS || p.action === ACT.LOB || p.action === ACT.FEINTE) top *= 0.75;
     if (p.action === ACT.HOLD || p.action === ACT.RELANCE) top *= 0.45;
     return top;
   }
@@ -292,7 +296,7 @@ export class Match {
       if (p.action === ACT.NONE || p.action === ACT.CONTROL || p.action === ACT.HOLD) {
         let target = p.facing;
         const owns = this.owner === p.id;
-        const vis = !owns && this.time - p.marque < 0.1 && sp < 6.4;
+        const vis = !owns && sp < 6.4 && (this.time - p.marque < 0.1 || (p.human >= 0 && this.holder !== p.id && this.seats[p.human].gants));      // un gardien dirigé à la main ne quitte pas le ballon des yeux
         const pivote = owns && enPivot(this, p);
         if (pivote) target = p.face;      // il protège son ballon
         else if (vis) target = Math.atan2(ball.z - p.z, ball.x - p.x);      // il marque : toujours face au porteur, les yeux sur le ballon
