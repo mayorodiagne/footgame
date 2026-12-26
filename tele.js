@@ -22,7 +22,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.2.0';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.2.1';
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
   function app() { return window.__game && window.__game.app; }
@@ -41,12 +41,13 @@
   if (!memo.v && reg.manettes) reg.manettes.profils = {};      // réglage fait avant que la manette soit remise au bon format
   ecrire(REGLAGES, reg);      // le jeu démarre déjà léger
   fixer(window, 'devicePixelRatio', function () { return PALIERS[T.niveau].r; });
+  // Personnages détaillés non affichés : inutile de recalculer leurs squelettes à chaque image.
+  function squelettes(a, oui) { (a.renderer.players.humains || []).forEach(function (h) { if (oui) { if (h.root.dort) { delete h.root.updateMatrixWorld; h.root.dort = false; h.root.updateMatrixWorld(true); } } else { h.root.dort = true; h.root.updateMatrixWorld = function () {}; } }); }
   function palier(n) {
     var a = app(), p; if (!a || n < 0 || n >= PALIERS.length) return;
     T.niveau = n; p = PALIERS[n];
     a.renderer.setQuality(p.q); a.renderer.players.detail = p.d;
-    // Personnages détaillés non affichés : inutile de recalculer leurs squelettes à chaque image.
-    (a.renderer.players.humains || []).forEach(function (h) { if (p.d) { if (h.root.dort) { delete h.root.updateMatrixWorld; h.root.dort = false; h.root.updateMatrixWorld(true); } } else { h.root.dort = true; h.root.updateMatrixWorld = function () {}; } }); a.settings.quality = p.q; a.renderer.resize();
+    squelettes(a, p.d); a.settings.quality = p.q; a.renderer.resize();
     T.trace.push([Math.round(performance.now() / 1000), n]); depuis = performance.now(); compte = 0; debut = 0;
   }
   var depuis = 0, debut = 0, compte = 0, travail = 0, plafond = 60, montee = true, premier = 0;
@@ -55,7 +56,7 @@
   function mesurer(t) {
     var a = app(); if (!a) return;
     if (!T.pret) { T.pret = true; chronometrer(a); pelouse(a); palier(T.niveau); return; }
-    if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; }      // choisi à la main dans les options
+    if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; squelettes(a, true); }      // choisi à la main dans les options
     if (t - depuis < 1500) return;                                                                              // laisser passer la préparation des images
     if (!debut) { debut = t; compte = 0; travail = 0; return; }
     compte++;
