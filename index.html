@@ -9,6 +9,46 @@
   <link rel="stylesheet" href="tele.css">
 </head>
 <body>
+  <style>
+    #chargement { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: #071224; color: #fff; font: 600 26px/1.4 system-ui, sans-serif; text-align: center; }
+    #chargement[hidden] { display: none; } #chargement:not([hidden]) ~ #error { display: none; }
+    #chargement b { font: italic 800 64px/1 system-ui, sans-serif; } #chargement em { color: #ffd400; font-style: inherit; }
+    #chargement i { width: 84px; height: 84px; border-radius: 50%; border: 9px solid rgba(255, 255, 255, .18); border-top-color: #ffd400; animation: tourne 1s linear infinite; }
+    #chargement p { margin: 0; max-width: 80vw; min-height: 1.4em; } #chargement small { font-weight: 400; font-size: 17px; opacity: .6; }
+    #chargement.arret i { display: none; } @keyframes tourne { to { transform: rotate(360deg); } }
+  </style>
+  <div id="chargement" role="status"><b>Foot<em>game</em></b><i></i><p>Chargement…</p><small></small></div>
+  <script>
+    // Écran de chargement : visible avant tout le reste. Il dit ce qui se passe, recharge la page si plus rien n'arrive,
+    // et retient un démarrage qui n'est pas allé au bout : le suivant se fait alors en plus léger (tele.js lit window.__depart).
+    (function () {
+      var boite = document.getElementById('chargement'), dit = boite.querySelector('p'), detail = boite.querySelector('small');
+      var debut = Date.now(), nb = 0, dernier = debut, fini = false, arret = false, CLE = 'footgame.depart', ESSAIS = 'footgame.essais';
+      function lire(s, k) { try { return JSON.parse(s.getItem(k)); } catch (e) { return null; } }
+      function ecrire(s, k, v) { try { s.setItem(k, JSON.stringify(v)); } catch (e) { /* stockage indisponible */ } }
+      var d = lire(localStorage, CLE) || {}; if (d.v !== '1.4') d = { v: '1.4', leger: 0 };
+      if (d.encours) d.leger = Math.min(2, (d.leger || 0) + 1);      // la dernière fois, l'application s'est arrêtée sans prévenir
+      d.encours = true; ecrire(localStorage, CLE, d);
+      window.__depart = { leger: d.leger, reussi: function () { d.encours = false; ecrire(localStorage, CLE, d); try { sessionStorage.removeItem(ESSAIS); } catch (e) { /* rien */ } } };
+      window.addEventListener('pagehide', function () { d.encours = false; ecrire(localStorage, CLE, d); });      // quitté normalement ; un plantage n'envoie rien
+      function dire(t) { if (dit.textContent !== t) dit.textContent = t; }
+      function echec(t) { if (fini) return; arret = true; boite.className = 'arret'; dire(t + ' Appuyez sur OK pour réessayer.'); }
+      window.addEventListener('error', function (e) { if (!window.__game) echec(e.message ? 'Le jeu n’a pas pu démarrer : ' + String(e.message).replace(/^(Uncaught )?(\w*Error: )?/, '') + '.' : 'Un fichier du jeu n’est pas arrivé.'); }, true);
+      window.addEventListener('keydown', function (e) { if (arret && (e.keyCode === 13 || e.key === 'Enter')) { e.preventDefault(); e.stopImmediatePropagation(); location.reload(); } }, true);
+      var T = setInterval(function () {
+        var n = performance.getEntriesByType('resource').length, t = Date.now(); if (n !== nb) { nb = n; dernier = t; }
+        if (window.__game) {
+          var im = window.__tele ? window.__tele.images : 9; pret = pret || t;
+          if (im > 2 || t - pret > 4000) { fini = true; boite.hidden = true; clearInterval(T); }
+          return;
+        }
+        if (arret) return;
+        detail.textContent = nb + ' fichiers reçus' + (d.leger ? ' · démarrage léger' : '');
+        if (t - debut > 12000) dire('Toujours en chargement. La connexion est lente…');
+        if (t - dernier > 25000) { var k = (lire(sessionStorage, ESSAIS) || 0) + 1; ecrire(sessionStorage, ESSAIS, k); if (k < 3) location.reload(); else { try { sessionStorage.removeItem(ESSAIS); } catch (e) { /* rien */ } echec('Le jeu n’arrive pas à se charger. Vérifiez le Wi-Fi de la télé.'); } }
+      }, 250), pret = 0;
+    })();
+  </script>
   <canvas id="game"></canvas>
   <div id="hud" hidden></div>
   <div id="touch" hidden></div>

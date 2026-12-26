@@ -13,11 +13,15 @@
     };
     return essai(1);
   };
+  // Sur la télé, les images des joueurs et du public sont prises en plus petit (dossier assets-tv) : 260 Mo de mémoire graphique
+  // au lieu de 100, c'est plus que ce que certaines télés acceptent, et l'écran reste noir sans un mot.
+  var leger = false, depart = window.__depart || { leger: 0, reussi: function () {} };
+  function chercher(u) { return leger ? window.fetch(u.replace('/assets/', '/assets-tv/')).then(function (r) { return r.ok ? r : window.fetch(u); }) : window.fetch(u); }
   var img = HTMLImageElement.prototype, src = Object.getOwnPropertyDescriptor(img, 'src'), decoder = img.decode;
   Object.defineProperty(img, 'src', { configurable: true, enumerable: true, get: src.get, set: function (v) {
     var im = this, u = String(v);
     if (!/\/assets\/.+\.(jpg|png)$/.test(u)) { src.set.call(im, v); return; }
-    im.enAttente = window.fetch(u).then(function (r) { if (!r.ok) throw r.status; return r.blob(); }).then(function (b) {
+    im.enAttente = chercher(u).then(function (r) { if (!r.ok) throw r.status; return r.blob(); }).then(function (b) {
       // La copie est rendue dès que l'image est lue : sinon chaque changement d'équipes en garde 2 Mo.
       var l = URL.createObjectURL(b), rendre = function () { URL.revokeObjectURL(l); };
       im.addEventListener('load', rendre, { once: true }); im.addEventListener('error', rendre, { once: true }); src.set.call(im, l);
@@ -26,7 +30,8 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.3.0';
+  var CLE = 'lions-et-coqs.tele2', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.4.0';
+  leger = true;
   var T = window.__tele = { version: VERSION, niveau: 2, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
   function app() { return window.__game && window.__game.app; }
@@ -41,6 +46,12 @@
   ];
   var memo = lire(CLE) || {};
   if (memo.niveau >= 0 && memo.niveau < PALIERS.length) { T.niveau = memo.niveau; T.essai = false; }
+  // Un démarrage précédent s'est arrêté net : image la plus légère ; la fois d'après, sans personnages détaillés ni public en images.
+  if (depart.leger) { T.niveau = 0; T.essai = false; }
+  if (depart.leger > 1) { var sans = window.fetch; window.fetch = function (u, o) { return /\/assets\/(perso|public)\//.test(String(u)) ? Promise.reject(new Error('démarrage léger')) : sans(u, o); }; }
+  // Réussi : les personnages sont affichés depuis trois secondes, ou le jeu tourne depuis quarante.
+  function reussir(ms) { setTimeout(function () { if (T.images > 60) depart.reussi(); }, ms); }
+  window.addEventListener('footgame:affiche', function () { reussir(3000); }, { once: true }); reussir(40000);
   var reg = lire(REGLAGES) || {}; reg.quality = PALIERS[T.niveau].q;
   if (!memo.v && reg.manettes) reg.manettes.profils = {};      // réglage fait avant que la manette soit remise au bon format
   ecrire(REGLAGES, reg);      // le jeu démarre déjà léger
@@ -101,7 +112,7 @@
     var P = a.renderer.stadium.pitch, vrai = a.renderer.stadium.pitchMat, R = a.renderer.renderer;
     if (!TROIS) { setTimeout(function () { pelouse(a); }, 200); return; }
     try {
-      var g = P.geometry; g.computeBoundingBox(); var L = g.boundingBox.max.x, H = g.boundingBox.max.y, l = Math.min(3072, R.capabilities.maxTextureSize), h = Math.round(l * H / L);
+      var g = P.geometry; g.computeBoundingBox(); var L = g.boundingBox.max.x, H = g.boundingBox.max.y, l = Math.min(T.niveau > 4 ? 3072 : 2048, R.capabilities.maxTextureSize), h = Math.round(l * H / L);
       var cam = new TROIS.OrthographicCamera(-L, L, H, -H, 1, 100); cam.position.set(0, 0, 40); cam.updateMatrixWorld(); // plan non tourné : x et y du terrain
       var peindre = new TROIS.MeshBasicMaterial();
       peindre.onBeforeCompile = function (s) {
@@ -122,6 +133,8 @@
     } catch (e) { T.pelouse = 'non : ' + e.message; R.setRenderTarget(null); }
   }
   // Pas de lissage des bords : il coûte cher sur une puce de télé. À la demande, une image sur deux pour rester régulier.
+  // La planche du public réserve 130 Mo rien que pour lisser ses bords : la télé s'en passe.
+  if (window.WebGL2RenderingContext) { var tampon = WebGL2RenderingContext.prototype.renderbufferStorageMultisample; WebGL2RenderingContext.prototype.renderbufferStorageMultisample = function (c, n, f, l, h) { return tampon.call(this, c, 0, f, l, h); }; }
   var contexte = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, o) { return contexte.call(this, type, /webgl/.test(type) ? Object.assign({}, o, { antialias: false }) : o); };
   var raf = window.requestAnimationFrame.bind(window), derniere = 0;
@@ -223,7 +236,7 @@
     if (!info) { info = document.createElement('div'); info.id = 'tele-info'; document.body.appendChild(info); }
     var a = app(), p = PALIERS[T.niveau], g = manettes()[0];
     info.textContent = Math.round(T.fps) + ' images/s · image ' + T.niveau + ' (' + p.q + (p.d ? ', joueurs détaillés' : '') + ', ' + Math.round(p.r * 100) + ' %)' + (T.essai ? ' · réglage' : T.manuel ? ' · à la main' : '')
-      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · calcul ' + (T.calcul || 0).toFixed(0) + ' ms' + (T.demi ? ' · une image sur deux' : '') + ' · pelouse ' + (T.pelouse || '-') + ' · manette ' + (g ? (g.id || '?').slice(0, 30) + ' [' + (g.origine || g.mapping) + ']' : 'aucune') + ' · dernier bouton ' + (T.bouton === undefined ? '-' : (['A', 'B', 'X', 'Y', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'stick gauche', 'stick droit', 'haut', 'bas', 'gauche', 'droite', 'Home'][T.bouton] || T.bouton)) + ' · dernière touche ' + (T.touche || '-') + ' · ' + puce(a) + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
+      + ' · son ' + (T.ctx ? T.ctx.state : 'pas démarré') + ' · calcul ' + (T.calcul || 0).toFixed(0) + ' ms' + (T.demi ? ' · une image sur deux' : '') + ' · pelouse ' + (T.pelouse || '-') + (depart.leger ? ' · démarrage léger ' + depart.leger : '') + ' · manette ' + (g ? (g.id || '?').slice(0, 30) + ' [' + (g.origine || g.mapping) + ']' : 'aucune') + ' · dernier bouton ' + (T.bouton === undefined ? '-' : (['A', 'B', 'X', 'Y', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'stick gauche', 'stick droit', 'haut', 'bas', 'gauche', 'droite', 'Home'][T.bouton] || T.bouton)) + ' · dernière touche ' + (T.touche || '-') + ' · ' + puce(a) + ' · ' + innerWidth + '×' + innerHeight + ' · ' + VERSION + (a ? '' : ' · chargement');
   }
   requestAnimationFrame(image);
 })();
