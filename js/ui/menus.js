@@ -6,6 +6,8 @@ export const ORDRES = {
 };
 const RAFALE = 350, FIN = 900;    // écran gardé : un doigt qui tapote depuis l'écran d'avant ne change rien par erreur, une seconde au plus (ms)
 const BOUGE = 6;                // une souris effleurée ne prend pas la main au clavier (pixels)
+// Écran prudent (la pause) : il s'ouvre en plein jeu, sous des doigts encore occupés. La souris qui finit son geste (ms) ou qu'on frôle (pixels) n'y choisit rien.
+const CALME = 700, FRANC = 40, REVEIL = 120;
 
 export class Menus {
   constructor(root) {
@@ -13,6 +15,11 @@ export class Menus {
     this.spec = null;
     this.index = 0;
     this.rows = [];
+    this.neuves = new Set();        // touches pressées depuis l'ouverture de l'écran
+    this.retour = -1e9;
+    window.addEventListener('focus', () => { this.retour = performance.now(); });
+    // Un clic à côté des lignes n'enlève pas le cadre à celle qui est choisie.
+    root.addEventListener('mousedown', (e) => { if (this.spec?.prudent && !e.target.closest('.row')) e.preventDefault(); });
   }
 
   get open() { return !!this.spec; }
@@ -21,7 +28,8 @@ export class Menus {
     const previous = keepIndex ? this.index : 0;
     this.spec = spec;
     this.tape = this.ouvert = performance.now();
-    this.trajet = 0;
+    this.trajet = 0; this.depart = null; this.reveil = false;
+    if (!keepIndex) this.neuves.clear();
     this.root.className = `menu ${spec.className || ''}`;
     this.root.hidden = false;
     this.root.innerHTML = '';
@@ -51,11 +59,15 @@ export class Menus {
     const rec = { el: row, item };
     this.render(rec);
     // Une souris posée là quand l'écran s'ouvre ne prend pas la main : il faut qu'elle bouge.
-    row.addEventListener('mousemove', (e) => { this.trajet += Math.abs(e.movementX) + Math.abs(e.movementY); if (this.index !== i && this.trajet > BOUGE) this.focus(i); });
+    row.addEventListener('mousemove', (e) => { if (this.franche(e) && this.index !== i) this.focus(i); });
+    // Le clic qui ramène la fenêtre au premier plan ne choisit pas la ligne qui se trouve dessous.
+    row.addEventListener('mousedown', () => { this.reveil = !!this.spec.prudent && performance.now() - this.retour < REVEIL; });
     row.addEventListener('click', (e) => {
+      if (performance.now() - this.ouvert < (this.spec.attente || 0)) { this.focus(this.index); return; }
+      if (this.reveil) { this.reveil = false; this.focus(this.index); return; }
       const t = performance.now(), rafale = this.spec.garde && e.detail > 0 && t - this.tape < RAFALE && t - this.ouvert < FIN;
       this.tape = rafale ? t : -1e9;
-      if (rafale) return;
+      if (rafale) { this.focus(this.index); return; }
       this.focus(i);
       const arrow = e.target.closest('[data-dir]');
       if (arrow) this.change(rec, +arrow.dataset.dir);
@@ -93,6 +105,15 @@ export class Menus {
     }
   }
 
+  // La souris a-t-elle vraiment bougé ?
+  franche(e) {
+    if (!this.spec.prudent) { this.trajet += Math.abs(e.movementX) + Math.abs(e.movementY); return this.trajet > BOUGE; }
+    if (performance.now() - this.ouvert < CALME) { this.depart = null; return false; }
+    this.depart ||= [e.clientX, e.clientY];
+    this.trajet = Math.max(this.trajet, Math.hypot(e.clientX - this.depart[0], e.clientY - this.depart[1]));
+    return this.trajet > FRANC;
+  }
+
   focus(i) {
     if (!this.rows.length) return;
     this.index = (i + this.rows.length) % this.rows.length;
@@ -128,7 +149,11 @@ export class Menus {
   nav(action) {
     if (!this.spec) return false;
     const rec = this.rows[this.index];
-    this.trajet = 0;
+    this.trajet = 0; this.depart = null;
+    // Pause : « haut » depuis la première ligne ne saute pas à la dernière, « Quitter ».
+    if (this.spec.prudent && action === 'up' && this.index === 0) return true;
+    // Écran qui arrive tout seul (fin du match) : le bouton martelé pour jouer ne valide rien.
+    if (this.spec.attente && (action === 'ok' || action === 'back') && performance.now() - this.ouvert < this.spec.attente) return true;
     if (action === 'up') { this.focus(this.index - 1); this.onMove && this.onMove(); }
     else if (action === 'down') { this.focus(this.index + 1); this.onMove && this.onMove(); }
     else if (action === 'left' && rec) this.change(rec, -1);
@@ -144,7 +169,9 @@ export class Menus {
     if (code === 'Tab') action = event.shiftKey ? 'up' : 'down';
     if (!action) return false;
     event.preventDefault();
-    if (event.repeat && (action === 'ok' || action === 'back')) return true;
+    // Une touche tenue depuis l'écran d'avant, ou depuis le jeu, ne compte pas : il faut la relâcher.
+    if (!event.repeat) this.neuves.add(code);
+    else if (action === 'ok' || action === 'back' || !this.neuves.has(code)) return true;
     return this.nav(action);
   }
 

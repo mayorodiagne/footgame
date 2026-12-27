@@ -1002,6 +1002,13 @@ function anyHumanPress(m) {
 }
 
 // ------------------------------------------------------------- Tirs au but
+function ordreTireurs(m) {
+  for (let t = 0; t < 2; t++) {
+    m.order[t] = m.players.slice(t * 11 + 1, t * 11 + 11).filter((p) => !p.sentOff)
+      .sort((a, b) => b.attrs.shot - a.attrs.shot || a.id - b.id).map((p) => p.id);
+  }
+}
+
 export function startShootout(m) {
   ensureState(m);
   m.period = 5;
@@ -1011,13 +1018,14 @@ export function startShootout(m) {
   so.taken[0] = 0; so.taken[1] = 0;
   so.turn = m.rng.chance(0.5) ? 0 : 1;
   so.first = so.turn;
-  for (let t = 0; t < 2; t++) {
-    m.order[t] = m.players.slice(t * 11 + 1, t * 11 + 11).filter((p) => !p.sentOff)
-      .sort((a, b) => b.attrs.shot - a.attrs.shot || a.id - b.id).map((p) => p.id);
-  }
+  ordreTireurs(m);
   m.emit('shootout', so.turn);
   nextKick(m);
 }
+
+// Pour une séance reprise (sauvegarde.js) : le tir suivant, ou la fin si tout était déjà joué. L'ordre des tireurs se retrouve de lui-même.
+export const finirTirs = (m) => finish(m);
+export function tirSuivant(m) { ordreTireurs(m); nextKick(m); }
 
 function nextKick(m) {
   so_reset(m);

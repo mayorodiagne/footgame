@@ -36,6 +36,7 @@ export class Cache {
     return e.value;
   }
   has(key) { return this.map.has(key); }
+  vider() { this.map.clear(); this.size = 0; }
   set(key, value, size) {
     if (this.map.has(key)) return;
     this.map.set(key, { value, size });
@@ -96,6 +97,9 @@ export class ClipVoices {
     }
     return this.enCours.size ? Promise.all(this.enCours.values()) : null;
   }
+
+  // Ce qui est gardé en mémoire se retrouve dans les fichiers : la veille n'en a pas besoin.
+  alleger() { this.queue.length = 0; this.bytes.vider(); this.pcm.vider(); }
 
   // À chaque index reçu : un dossier lent ou absent ne retient pas les autres.
   reunir() {

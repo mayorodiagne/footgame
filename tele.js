@@ -30,7 +30,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele4', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.7.0';
+  var CLE = 'lions-et-coqs.tele4', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.8.0';
   leger = true;
   var T = window.__tele = { version: VERSION, niveau: 3, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');
@@ -76,7 +76,7 @@
   function chronometrer(a) { var f = a.frame; a.frame = function (n) { var d = performance.now(); f.call(a, n); travail += performance.now() - d; surveiller(d); }; }
   function mesurer(t) {
     var a = app(); if (!a) return;
-    if (!T.pret) { T.pret = true; deuxFois(a, 'quit', 'Quitter'); deuxFois(a, 'restart', 'Recommencer'); chronometrer(a); pelouse(a); palier(T.niveau); return; }
+    if (!T.pret) { T.pret = true; if (!confie()) { deuxFois(a, 'quit', 'Quitter'); deuxFois(a, 'restart', 'Recommencer'); } chronometrer(a); pelouse(a); palier(T.niveau); return; }
     if (a.renderer.quality !== PALIERS[T.niveau].q && !T.manuel) { T.manuel = true; memo.niveau = undefined; squelettes(a, true); }
     if (T.manuel) a.renderer.players.detail = true;      // choisi à la main dans les options
     if (t - depuis < 1500) return;                                                                              // laisser passer la préparation des images
@@ -91,7 +91,7 @@
         if (T.fps >= plafond * 0.9) {
           T.bon = n;
           // Une image plus grande ne coûte qu'à la puce graphique ; les reflets et le public en volume, du calcul : il faut alors de la marge.
-          if (n < PALIERS.length - 1 && T.calcul < (n < 4 ? 13 : n < 5 ? 6 : 4)) palier(n + 1); else fini();
+          if (n < PALIERS.length - 1 && T.calcul < (n < 4 ? 13 : n < 5 ? (confie() ? 9 : 6) : confie() ? 6 : 4)) palier(n + 1); else fini();
           return;
         }
         if (T.bon !== undefined) { palier(T.bon); return fini(); }
@@ -275,7 +275,7 @@
   function gardee(L) {
     var a = app(), t = performance.now(), e = a ? a.state : '';
     if (e === 'pause' && etatVu !== 'pause') { garde = t; lache = 0; } etatVu = e;
-    if (e !== 'pause') garde = 0;
+    if (e !== 'pause' || confie()) garde = 0;      // footgame-v8 a sa propre protection, avec une vraie question « Quitter le match ? »
     if (!garde) return false;
     if (L.every(relachee)) { lache = lache || t; if (t - lache > 120 && t - garde > 350) garde = 0; } else lache = 0;
     return garde > 0;

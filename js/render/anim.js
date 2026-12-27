@@ -9,11 +9,12 @@
 import { ACT } from '../sim/constants.js';
 import { strideLength } from '../sim/match.js';
 import { N_ACTORS, STRIDE, BALL_AT, F } from './snapshot.js';
+import { corps, corpsMarche, elanMarche, force, foulesFigurine, lireFigurine } from './foulee.js';
 
 export const HIP = 0.93;
 
 const LOWER = ['y', 'roll', 'pitch', 'yaw', 'hipL', 'hipR', 'hipLX', 'hipRX', 'kneeL', 'kneeR'];
-const UPPER = ['lean', 'nod', 'twist', 'shL', 'shR', 'shLX', 'shRX', 'elL', 'elR'];
+const UPPER = ['lean', 'nod', 'tete', 'twist', 'shL', 'shR', 'shLX', 'shRX', 'elL', 'elR'];
 export const JOINTS = [...LOWER, ...UPPER];
 const ANGLES = new Set(['roll', 'pitch', 'yaw']);
 
@@ -51,27 +52,32 @@ const mix = (a, b, w) => a + (b - a) * w;
 const wrap = (a) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2;
 
 // ---------------------------------------------------------------- Clips
-// Course : amplitude liée à la foulée pour que les appuis ne glissent pas.
+// Course : la foulée de foulee.js, à la longueur de pas de la simulation pour que les appuis ne glissent pas.
+const TABLES = foulesFigurine(strideLength, { cuisse: 0.45, tibia: 0.435, semelle: 0.045, haut: HIP - 0.03 }), CORPS = {}, MARCHE = {};
 function locomotion(s, c) {
-  const { speed, phase } = c;
-  const run = Math.min(1, speed / 0.8);
-  const A = (strideLength(speed) / 5.65) * run;
-  const sn = Math.sin(phase), cs = Math.cos(phase);
-  const breathe = Math.sin(c.time * 2.2 + c.i) * 0.015;
-  s.roll = 0; s.pitch = 0; s.yaw = 0; s.nod = 0;
-  s.hipLX = 0.02; s.hipRX = -0.02;
-  s.shLX = -0.12 - breathe; s.shRX = 0.12 + breathe;
-  s.hipL = A * sn; s.hipR = -A * sn;
-  const flex = 0.55 + Math.min(speed, 8) * 0.14;
-  s.kneeL = -(Math.max(0, cs) * flex + 0.08) * run - 0.04;
-  s.kneeR = -(Math.max(0, -cs) * flex + 0.08) * run - 0.04;
-  s.shL = -A * 0.95 * sn; s.shR = A * 0.95 * sn;
-  s.elL = 0.25 + run * Math.min(1.35, 0.35 + speed * 0.17);
-  s.elR = s.elL;
-  // Le buste se penche avec la vitesse, et selon qu'on accélère ou qu'on freine.
-  s.lean = 0.05 + Math.min(speed, 9) * 0.028 + c.push * 0.016;
-  s.y = HIP - (1 - Math.cos(A * sn)) * 0.85 + Math.abs(cs) * 0.035 * run;
-  s.twist = -sn * 0.12 * run;
+  const { speed } = c, run = Math.min(1, speed / 0.8), f = c.phase / (Math.PI * 2) - 0.27, k = force(speed);
+  const souffle = Math.sin(c.time * 1.9 + c.i), poids = Math.sin(c.time * 0.75 + c.i * 2.1);
+  lireFigurine(TABLES, Math.max(speed, 0.9), f, s);
+  corps(((f % 1) + 1) % 1, 0.3, k, CORPS);
+  // Au pas, le corps et les bras sont ceux de la marche ; entre 1,9 et 2,7 m/s, il passe au trot.
+  const pas = 1 - clamp01((speed - 1.9) / 0.8);
+  if (pas > 0) { corpsMarche(((f % 1) + 1) % 1, 0.6, elanMarche(speed), MARCHE); for (const q in CORPS) CORPS[q] = mix(CORPS[q], MARCHE[q], pas); }
+  // Arrêté : une jambe porte, l'autre se repose ; il respire et change d'appui.
+  const arret = 1 - run;
+  s.hipL = mix(s.hipL, 0.08 + 0.09 * Math.max(0, poids), arret); s.kneeL = mix(s.kneeL, -0.12 - 0.2 * Math.max(0, poids), arret);
+  s.hipR = mix(s.hipR, 0.04 + 0.09 * Math.max(0, -poids), arret); s.kneeR = mix(s.kneeR, -0.1 - 0.2 * Math.max(0, -poids), arret);
+  s.y = mix(s.y + 0.03, HIP - 0.006, arret);
+  s.pitch = 0; s.yaw = 0; s.nod = c.bas * 0.8; s.tete = -c.regard;
+  s.roll = c.couche + 0.02 * poids * arret;
+  s.hipLX = 0.02 - 0.05 * arret; s.hipRX = -0.02 + 0.05 * arret;
+  // Bras : presque tendus au pas, pliés et amples à la course, l'extérieur ouvert dans le virage.
+  const ouvert = Math.abs(c.couche) * 0.9;
+  s.shL = mix(0.04, CORPS.brasG, run); s.shR = mix(0.02, CORPS.brasD, run);
+  s.elL = mix(0.28 + 0.03 * souffle, CORPS.coudeG, run); s.elR = mix(0.28 + 0.03 * souffle, CORPS.coudeD, run);
+  s.shLX = -mix(0.13 + 0.02 * souffle, CORPS.ecartG, run) - ouvert; s.shRX = mix(0.13 + 0.02 * souffle, CORPS.ecartD, run) + ouvert;
+  // Le buste se penche avec la vitesse, et selon qu'on accélère ou qu'on freine ; les épaules répondent aux hanches.
+  s.lean = mix(0.05 + 0.012 * souffle, (CORPS.buste + CORPS.tangage) / 2, run) + c.push * 0.026;
+  s.twist = CORPS.epaules * run - c.tourne * 0.045;
 }
 
 function ready(s) {
@@ -296,7 +302,7 @@ export class AnimationMachine {
   constructor(count = N_ACTORS) {
     this.onContact = null;
     this.actors = Array.from({ length: count }, () => ({
-      state: -1, fade: 0, fadeT: 0, from: blank(), pose: blank(), x: 0, z: 0, facing: 0, speed: 0, push: 0, lastT: 0, hipNow: 0, kneeNow: 0,
+      state: -1, fade: 0, fadeT: 0, from: blank(), pose: blank(), x: 0, z: 0, facing: 0, speed: 0, push: 0, lastT: 0, hipNow: 0, kneeNow: 0, cours: null, tourne: 0, vTourne: 0, couche: 0, regard: 0, bas: 0,
     }));
     this.ctx = {};
     this.time = 0;
@@ -311,6 +317,10 @@ export class AnimationMachine {
     const state = stateOf(frame, k, i);
     // Changement de plan (ralenti, remise en jeu) : on repart de la pose exacte, sans fondu.
     const jumped = a.state < 0 || Math.hypot(x - a.x, z - a.z) > Math.max(0.6, 24 * dt);
+    // Direction de la course : elle dit le virage.
+    const dx = x - a.x, dz = z - a.z, cours = Math.atan2(dz, dx), va = dt > 0 && dx * dx + dz * dz > (0.8 * dt) ** 2;
+    const w = !jumped && va && a.cours !== null ? Math.max(-7, Math.min(7, wrap(cours - a.cours) / dt)) : 0;
+    if (jumped) a.tourne = a.vTourne = 0; else { const u = a.tourne - w, c = (a.vTourne + 11 * u) * dt, e = Math.exp(-11 * dt); a.tourne = w + (u + c) * e; a.vTourne = (a.vTourne - 11 * c) * e; } a.cours = jumped || !va ? null : cours;
     a.x = x; a.z = z;
     if (jumped) { a.facing = facing; a.speed = speed; a.push = 0; }
     else if (dt > 0) {
@@ -323,7 +333,17 @@ export class AnimationMachine {
       a.speed = speed;
     }
 
+    // Regard : vers le ballon, sauf quand il court en lui tournant le dos ; le porteur lève et baisse la tête.
+    const bx = frame[BALL_AT] - x, bz = frame[BALL_AT + 2] - z, loin = Math.hypot(bx, bz), t = this.time + i * 1.73;
+    let vers = wrap(Math.atan2(bz, bx) - a.facing), bas = Math.atan2(1.6 - frame[BALL_AT + 1], Math.max(loin, 1.2));
+    if (loin < 1.7) { if (t % 1.7 < 0.95) { vers = t % 3.4 < 1.7 ? 0.45 : -0.45; bas = 0.04; } else { vers *= 0.6; bas = 0.45; } }
+    else if (speed > 4 && Math.abs(vers) > 1.75 && t % 2.6 > 0.75) { vers = 0; bas = 0.06; }
+    vers = Math.max(-1.2, Math.min(1.2, vers)); bas = Math.max(-0.6, Math.min(0.5, bas));
+    const e0 = jumped ? 1 : Math.min(1, dt * 8);
+    a.regard += Math.max(-8 * dt - (jumped ? 9 : 0), Math.min(8 * dt + (jumped ? 9 : 0), (vers - a.regard) * e0)); a.bas += (bas - a.bas) * e0;
+
     const c = this.ctx;
+    c.regard = a.regard; c.bas = a.bas; c.tourne = a.tourne; const penche = Math.max(-0.34, Math.min(0.34, Math.atan(speed * a.tourne / 9.81) * 0.8 * Math.max(0, Math.min(1, (speed - 0.8) / 3)))); a.couche = jumped ? 0 : a.couche + Math.max(-1.5 * dt, Math.min(1.5 * dt, penche - a.couche)); c.couche = a.couche;
     c.i = i; c.time = this.time; c.speed = speed; c.phase = frame[k + F.PHASE]; c.push = a.push;
     c.t = frame[k + F.T]; c.dur = frame[k + F.DUR] || 1; c.contact = frame[k + F.CONTACT]; c.trap = frame[k + F.TRAP];
     c.ax = frame[k + F.AX]; c.az = frame[k + F.AZ]; c.ay = frame[k + F.AY]; c.side = frame[k + F.SIDE]; c.diveY = frame[k + F.DIVEY];

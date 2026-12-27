@@ -124,11 +124,12 @@ function updateKeeper(m, k, t) {
       // appuis (l'attaquant armait), il est prêt.
       if (m.time - gk.fige < 0.3) gk.react *= b.vy > 0.4 * len(b.vx, b.vz) ? PRET_PIQUE : PRET;      // un ballon piqué le surprend un peu
       else if (lance(m, k)) gk.react += SURPRIS * clamp((13 - len(b.x - k.x, b.z - k.z)) / 6, 0, 1);
-      gk.diveY = m.rng.gauss() * (diff.keeperErr + (soft ? soft.keeperErr : 0));  // erreur de lecture, figée pour ce tir
+      gk.err = clamp(m.rng.gauss(), -2, 2) * (diff.keeperErr + (soft ? soft.keeperErr : 0));  // erreur de lecture (m) : il part d'abord où il croit voir le ballon, puis se reprend
+      gk.lecture = Math.abs(gk.err) * LECTURE;
     }
     gk.react -= DT;
     if (m.time - gk.parti < 0.6 && len(b.x - k.x, b.z - k.z) > ARRET) freiner(k);      // le tir part pendant sa sortie : il plante ses appuis
-    if (gk.react <= 0) { reactToShot(m, k, t, gk.diveY); return; }
+    if (gk.react <= 0) { reactToShot(m, k, t); return; }
     return;   // temps de réaction : le gardien reste sur ses appuis
   }
   gk.threat = false;
@@ -192,49 +193,84 @@ function updateKeeper(m, k, t) {
 const SURPRIS = 0.24, PRET = 0.6, PRET_PIQUE = 0.85;
 const lance = (m, k) => m.time - k.gk.parti < 0.3 && len(k.vx, k.vz) > 4 && k.action === ACT.NONE;
 
-function reactToShot(m, k, t, readErr) {
-  const d0 = m.dir(t);
-  const pr = m.pred;
-  // Point de passage du ballon à la hauteur du gardien (plan x = gardien).
-  const ku = -k.x * d0;
-  const b = m.ball;
-  let zc = pr[(PRED_N - 1) * 3 + 2], yc = 0.5, tc = 1.5;
+// ---------------------------------------------------------------- Plongeon
+// Un vrai gardien ne se couche pas dans le vide. Il fait un ou deux pas chassés, pousse au dernier moment pour que ses gants
+// arrivent avec le ballon, et reste battu sur ses appuis quand le ballon est hors de portée ou passe à côté.
+const LECTURE = 0.13;            // temps perdu à se reprendre, par mètre d'erreur de lecture (s)
+const POUSSE = 5.05;              // vitesse du plongeon au plus (m/s)
+const DETENDU = 0.24, BRAS = 1.3, CORPS = 0.45;      // bras tendus après (s) ; du centre du corps aux gants (m) ; de part et d'autre des gants, il touche encore
+const PAS_CHASSES = 0.4;        // allure de côté, face au ballon (part de sa course)
+const FROLE = 0.45;              // il se jette aussi quand le ballon doit passer à moins de cette distance de ses gants (m)
+const A_COTE = 0.3;              // il plonge jusqu'à cette distance du poteau ou de la barre (m)
+const BOUGE = 0.45;              // en plein pas chassé, il capte moins bien un tir appuyé : ce qu'il y perd, au plus
+const DEUX_TEMPS = 0.2;       // part des ballons repoussés devant lui qu'il rabat à ses pieds, pour les reprendre aussitôt
+const CLAQUETTE = 1.75;          // ballon plus haut que cela (m) : du bout des gants, par-dessus la barre
+
+/** Écart que les gants couvrent en `dans` secondes, à la vitesse `v`. */
+export const envergure = (k, dans, v) => v * Math.min(dans, 0.5) * 0.95 + 0.3 + (BRAS - 0.3) * Math.min(1, dans / DETENDU) + (k.look.height - 1.85) * 0.6;
+export const pousseMax = (k, aide) => POUSSE + (aide ? 0.5 : 0) + (k.attrs.keep - 82) * 0.04;
+
+/** Il se jette de côté : les gants seront à `ecart` mètres dans `dans` secondes, à la hauteur `y`. */
+export function plonger(m, k, side, ecart, dans, y, aide = false) {
+  const v = clamp((ecart - envergure(k, dans, 0)) / (Math.max(Math.min(dans, 0.5), 0.12) * 0.95), 0.4, pousseMax(k, aide));
+  m.setAction(k, ACT.DIVE, 0.95, 0, side);
+  k.vx = 0; k.vz = side * v;
+  k.gk.diveSide = side;
+  k.gk.diveY = clamp(y, 0.2, 2.25);
+  k.facing = m.dir(k.team) > 0 ? 0 : Math.PI;
+}
+
+// Où le ballon passe à la hauteur du gardien, et où il franchit la ligne de but.
+const passe = { z: 0, y: 0, t: 9, ligneZ: 0, ligneY: 0 };
+function trajet(m, k, t) {
+  const d0 = m.dir(t), pr = m.pred, b = m.ball, ku = -k.x * d0, r = passe;
   let pu = -b.x * d0, pz = b.z, py = b.y;
+  r.z = pr[(PRED_N - 1) * 3 + 2]; r.y = 0.5; r.t = 1.5; r.ligneZ = r.z; r.ligneY = 0.5;
+  let vu = false;
   for (let i = 1; i < PRED_N; i++) {
-    const u = -pr[i * 3] * d0;
-    if (u >= ku) {
-      const f = clamp((ku - pu) / (u - pu || 1), 0, 1);
-      zc = lerp(pz, pr[i * 3 + 2], f);
-      yc = lerp(py, pr[i * 3 + 1], f);
-      tc = (i - 1 + f) * PRED_DT;
-      break;
-    }
-    pu = u; pz = pr[i * 3 + 2]; py = pr[i * 3 + 1];
+    const u = -pr[i * 3] * d0, z = pr[i * 3 + 2], y = pr[i * 3 + 1];
+    if (!vu && u >= ku) { const f = clamp((ku - pu) / (u - pu || 1), 0, 1); r.z = lerp(pz, z, f); r.y = lerp(py, y, f); r.t = (i - 1 + f) * PRED_DT; vu = true; }
+    if (u >= HALF_L) { const f = clamp((HALF_L - pu) / (u - pu || 1), 0, 1); r.ligneZ = lerp(pz, z, f); r.ligneY = lerp(py, y, f); break; }
+    pu = u; pz = z; py = y;
   }
+  return r;
+}
+
+function reactToShot(m, k, t) {
+  const d0 = m.dir(t), ku = -k.x * d0, gk = k.gk, p = trajet(m, k, t), { y, t: tc } = p;
   // Ballon piqué par-dessus lui : il court vers son but pour le reprendre avant la ligne.
-  if (yc > 2.62 && HALF_L - ku > 2.5 && revenir(m, k, t)) return;
+  if (y > 2.62 && HALF_L - ku > 2.5 && revenir(m, k, t)) return;
+  // Déjà passé : il se retourne et court après, il ne se jette pas là où le ballon n'est plus.
+  if (-m.ball.x * d0 > ku + 0.15) { if (!revenir(m, k, t)) { k.mx = -d0 * 0.6; k.mz = clamp((p.ligneZ - k.z) * 0.5, -0.6, 0.6); } return; }
   // Le joueur a pressé Geste vers le bon côté : lecture plus juste, plongeon plus franc.
-  const aide = m.time - k.gk.appui < 0.6 && k.gk.cote !== 0 && k.gk.cote === Math.sign(zc - k.z);
-  zc += readErr * (aide ? 0.3 : 0.7);
-  const dz = zc - k.z;
-  const adz = Math.abs(dz);
-  // Ballon au-dessus de lui : il saute, mains hautes.
-  if (adz < 0.9 && yc >= 1.9 && yc < 2.75) {
-    if (tc <= 0.34) sauter(m, k, Math.max(0.06, tc), yc, { x: k.x, z: zc }); else { k.mx = 0; k.mz = clamp(dz * 2.5, -1, 1); }
+  const aide = m.time - gk.appui < 0.6 && gk.cote !== 0 && gk.cote === Math.sign(p.z - k.z);
+  // Mauvaise lecture : il s'engage d'abord vers l'endroit où il croit voir le ballon, puis reprend ses appuis.
+  if (gk.lecture > 0) {
+    gk.lecture -= aide ? 3 * DT : DT;
+    const dz = p.z + gk.err - k.z;
+    k.mx = 0; k.mz = Math.abs(dz) < 0.25 ? 0 : Math.sign(dz) * 0.6;
     return;
   }
-  if (adz < 0.7 && yc < 2.05) {
+  const dz = p.z - k.z, adz = Math.abs(dz), side = dz >= 0 ? 1 : -1;
+  // Ballon au-dessus de lui : il saute, mains hautes.
+  if (adz < 0.9 && y >= 1.9 && y < 2.75) {
+    if (tc <= 0.34) sauter(m, k, Math.max(0.06, tc), y, { x: k.x, z: p.z }); else { k.mx = 0; k.mz = clamp(dz * 2.5, -1, 1); }
+    return;
+  }
+  if (adz < 0.7 && y < 2.05) {
     k.mx = 0; k.mz = clamp(dz * 2.5, -1, 1);
     return;
   }
-  if (tc > 0.72) { k.mx = 0; k.mz = Math.sign(dz); k.sprint = true; return; }
-  const side = dz >= 0 ? 1 : -1;
-  const speed = clamp((adz - 0.75) / Math.max(tc, 0.16), 0.4, (aide ? 4.9 : 4.4) + (k.attrs.keep - 82) * 0.04);
-  m.setAction(k, ACT.DIVE, 0.95, 0, side);
-  k.vx = 0; k.vz = side * speed;
-  k.gk.diveSide = side;
-  k.gk.diveY = clamp(yc, 0.2, 2.25);
-  k.facing = d0 > 0 ? 0 : Math.PI;
+  // Nettement à côté ou au-dessus : il l'accompagne du regard, d'un pas.
+  if (Math.abs(p.ligneZ) - GOAL_HALF_W > A_COTE || p.ligneY - GOAL_H > A_COTE) { k.mx = 0; k.mz = side * 0.3; return; }
+  const v = pousseMax(k, aide), loin = envergure(k, tc, v) + CORPS;
+  // Le plus court élan qui amène ses gants au ballon : il part à ce moment-là, pas avant.
+  let elan = 0.2;
+  while (elan < 0.5 && envergure(k, elan, v * 0.92) < adz) elan += 0.02;
+  if (tc > elan + 0.02) { k.mx = 0; k.mz = side * PAS_CHASSES; return; }
+  // Hors de portée : un pas, et il reste battu sur ses appuis. De peu, il tente sa chance, bras tendus.
+  if (adz > loin + FROLE) { k.mx = 0; k.mz = side * PAS_CHASSES; return; }
+  plonger(m, k, side, adz, tc, y, aide);
 }
 
 // Contact du ballon avec un gardien : jamais de ballon qui passe à travers.
@@ -270,7 +306,7 @@ export function keeperContact(m) {
     }
     if (!hit) continue;
     const shot = m.shot.active && m.shot.team !== t;
-    const bien = bonMoment(m, k), caught = m.rng.chance(chancePrise(m, k, speed, stretch, b.y, diving, shot, lance(m, k)));
+    const bien = bonMoment(m, k), caught = m.rng.chance(chancePrise(m, k, speed, stretch, b.y, diving, shot, lance(m, k)) - (shot && !diving && !bien && speed > 17.5 ? BOUGE * clamp(Math.abs(k.vz) / 1.2, 0, 1) : 0));
     const wasHeld = speed < 5 && !shot;
     if (shot) {
       m.stats[t].saves++; k.saves++;
@@ -291,21 +327,30 @@ export function keeperContact(m) {
     }
     if (!deflectTouch(m, k)) return true;
     if (shot) m.emit('save', t, k.id, m.shot.by, 0);
-    parry(m, k, t, speed);
-    k.kickCd = 0.4; k.touchCd = 0.4;
+    parry(m, k, t, speed, bien);
+    k.kickCd = k.touchCd = 0.4;
+    if (!diving && !saute && speed > 17.5) k.stun = 0.5;      // un tir appuyé repoussé debout le déséquilibre
     return true;
   }
   return false;
 }
 
-function parry(m, k, t, speed) {
+function parry(m, k, t, speed, bien) {
   const d0 = m.dir(t);
   const gx = -d0 * HALF_L;
   const b = m.ball;
   const side = b.z - k.z >= 0 ? 1 : -1;
   const depth = Math.abs(b.x - gx);
   const out = Math.abs(b.z) > 1.7 || b.y > 1.7;
-  if (out && m.rng.chance(0.55)) {
+  const face = !out && speed < 27 && Math.abs(b.z - k.z) < 0.9;
+  if (b.y > CLAQUETTE && Math.abs(b.z) < GOAL_HALF_W + 0.3 && depth > 0.35 && depth < 3 && m.rng.chance(0.6)) {
+    // Claquette : du bout des gants, au-dessus de la barre.
+    const v = 5.5, temps = depth / v;
+    b.vx = -d0 * v; b.vz = side * m.rng.range(0.3, 2); b.vy = Math.max((GOAL_H + 0.35 - b.y) / temps + 4.9 * temps, 2.5);
+  } else if (face && m.rng.chance(bien ? 0.7 : DEUX_TEMPS)) {
+    // En deux temps : le ballon rabattu tombe devant lui, il se jette dessus.
+    b.vx = d0 * m.rng.range(0.9, 1.7); b.vz = side * m.rng.range(0.1, 0.8); b.vy = m.rng.range(-0.5, 1);
+  } else if (out && m.rng.chance(0.55)) {
     // Détourné en corner : assez latéral pour passer à côté du poteau.
     const s = b.z >= 0 ? 1 : -1;
     const vx = 3.5;
@@ -316,8 +361,9 @@ function parry(m, k, t, speed) {
     b.vy = b.y > 1.7 ? m.rng.range(3, 5) : m.rng.range(1, 3);
   } else {
     const v = 4 + speed * 0.22;
-    b.vx = d0 * v * m.rng.range(0.55, 1);
-    b.vz = side * v * m.rng.range(0.3, 1);
+    const couche = k.action === ACT.DIVE;      // debout, le ballon lui rebondit dessus et revient plutôt d'où il vient
+    b.vx = d0 * v * (couche ? m.rng.range(0.55, 1) : m.rng.range(0.65, 1.15));
+    b.vz = side * v * (couche ? m.rng.range(0.3, 1) : m.rng.range(0.1, 0.6));
     b.vy = m.rng.range(0.5, 4);
   }
   b.curl = 0; b.dip = 0;

@@ -5,6 +5,7 @@ import { DT, HALF_L, HALF_W, ACT } from './sim/constants.js';
 import { choosePassTarget, hauteurTir } from './sim/actions.js';
 import { chargePower, viseeAidee } from './sim/control.js';
 import { recommencerAtelier } from './sim/entrainement.js';
+import { reprendre } from './sauvegarde.js';
 import { GameRenderer } from './render/renderer.js';
 import { planRalenti } from './render/camera.js';
 import { FRAME_SIZE, STRIDE, BALL_AT, F, captureFrame, lerpFrame, ReplayBuffer } from './render/snapshot.js';
@@ -17,11 +18,14 @@ import { Mood } from './tv/mood.js';
 import { Menus } from './ui/menus.js';
 import { loadSettings, addResult } from './ui/storage.js';
 import { mainMenu, pauseMenu, endMenu } from './ui/screens.js';
+import { garde, garder, oublier } from './ui/reprise.js';
 import { regleeOuConnue } from './ui/ecrans-manettes.js';
 import { NOMS_TACTILES, momentManette, nomsTactiles, situation } from './ui/touches.js';
 import { installTestApi } from './testapi.js';
+import { Veille } from './veille.js';
 
 const INTRO_TIME = 11;
+const GARDE = 5;                 // le match en cours est gardé toutes les cinq secondes (ui/reprise.js)
 const SKIP_CODES = new Set(['KeyF', 'KeyG', 'KeyH', 'KeyR', 'KeyK', 'KeyL', 'Semicolon', 'KeyO', 'Space', 'Enter', 'NumpadEnter']);
 const KICK_EVENTS = { pass: 0.35, lob: 0.6, cross: 0.65, shot: 1, throw: 0.15, headpass: 0.25, header: 0.45, penaltyshot: 0.9, clear: 0.5 };
 
@@ -36,6 +40,8 @@ class App {
     this.audio = new AudioEngine(this.settings.volumes, this.equipes);
     this.renderer = new GameRenderer(this.canvas, this.equipes);
     this.renderer.setQuality(this.settings.quality);
+    this.veille = new Veille(this);
+    this.renderer.players.enJeu = () => this.state === 'replay' || this.match?.phase === 'play';
     this.input = new InputManager();
     this.input.reglages = this.settings.manettes;
     this.input.contexte = (i) => (this.match && this.match.seats[i] ? momentManette(this.match, this.match.seats[i]) : 'attaque');
@@ -69,6 +75,8 @@ class App {
     this.replay = null;
     this.rebuildControls = null;
     this.sourcesDraft = null;
+    this.gardeT = 0;              // temps joué depuis la dernière fois qu'on a gardé le match
+    this.garde = false;           // vrai : c'est ce match qui est gardé
     this.perdues = [null, null];      // manette perdue, par joueur : elle lui revient
     this.rendues = new Set();         // manettes qui viennent de revenir sur l'écran des commandes : l'appui qui les réveille ne choisit rien
     this.frameTimes = new Float32Array(600);
@@ -106,13 +114,16 @@ class App {
     // Au doigt, seuls la fin du toucher et le relâchement débloquent le son sur mobile.
     for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown']) window.addEventListener(type, unlock);
     window.addEventListener('resize', () => this.renderer.resize());
+    // La télé ferme parfois la page sans autre avertissement.
+    window.addEventListener('pagehide', () => this.sauverMatch());
+    document.addEventListener('freeze', () => this.sauverMatch());
     this.menus.onMove = () => this.audio.uiMove();
     this.menus.onSelectSound = () => this.audio.uiSelect();
     this.input.onKey = (code, e) => this.onKey(code, e);
-    this.input.onNav = (dir, index) => this.onNav(dir, index);
-    this.input.onAppui = (index, utile) => !!this.menus.spec?.capte?.({ type: 'appui', index, utile });      // `utile` : un bouton du jeu, et non PS ou Create
+    this.input.onNav = (dir, index) => { if (this.veille.eveillee) this.onNav(dir, index); };      // image rendue à la télé : aucun appui n'agit sans qu'on le voie
+    this.input.onAppui = (index, utile) => this.veille.eveillee && !!this.menus.spec?.capte?.({ type: 'appui', index, utile });      // `utile` : un bouton du jeu, et non PS ou Create
     this.input.onBlur = () => { if (this.state === 'play' || this.state === 'replay' || this.state === 'intro') this.pause(); };
-    this.input.onRefaire = () => this.refaire();
+    this.input.onRefaire = () => { if (this.veille.eveillee) this.refaire(); };
     this.input.onPadChange = (connected, index, pad, servait) => this.padChange(connected, index, pad, servait);
     this.canvas.addEventListener('pointerdown', () => this.skip());
     document.getElementById('hud').addEventListener('pointerdown', () => this.skip());
@@ -262,6 +273,7 @@ class App {
   // Une affiche est prête, joueurs détaillés et public compris, ou l'on se passe d'eux : tele.js règle alors sa qualité d'image.
   async annoncer() {
     const deux = this.equipes, [personnages] = await Promise.all([this.renderer.players.humainsPrets, this.renderer.publicPret]);
+    this.veille.verifier(1500);
     if (this.equipes === deux) window.dispatchEvent(new CustomEvent('footgame:affiche', { detail: { equipes: deux.map((e) => e.code), personnages } }));
   }
 
@@ -274,6 +286,7 @@ class App {
   load(match) {
     document.body.classList.remove('ended');
     this.match = match;
+    this.garde = false; this.gardeT = 0;
     this.replayBuffer.clear();
     this.replay = null;
     this.mood.reset();
@@ -339,16 +352,57 @@ class App {
     this.menus.hide();
     this.commentator.stop();
     this.speech.start();
-    this.load(new Match(cfg));
+    this.load(options.photo ? reprendre(cfg, options.photo) : new Match(cfg));
     this.renderer.setWeather(cfg.weather, cfg.night);
     this.hud.show(true);
     this.audio.unlock();
     this.audio.suspend(false);
     this.audio.nouveauMatch();
     this.speech.pause(false);
-    if (mode === 'shootout' || options.skipIntro) this.kickOff();
+    this.veille.verifier(2000);
+    if (options.photo) this.rentrer();
+    else if (mode === 'shootout' || options.skipIntro) this.kickOff();
     else this.startIntro();
     this.updateTouch();
+  }
+
+  // ------------------------------------------------------------- Match gardé
+  /** Garde le match en cours, pour le reprendre au prochain lancement. tele.js l'appelle avant de quitter la page. Rend vrai si le match est gardé. */
+  sauverMatch() {
+    const m = this.match;
+    if (this.demo || !m || m.over || this.state === 'menu' || this.state === 'end' || this.state === 'intro' || (this.state === 'pause' && this.resumeState === 'intro')) return false;
+    this.gardeT = 0;
+    // Une manette éteinte reste celle de son joueur : c'est elle qu'on garde, pas le clavier qui la remplace.
+    const S = this.input.sources, siennes = S.map((s, i) => { const p = this.perdues[i] && `pad${this.perdues[i].index}`; return p && p !== S[1 - i] ? p : s; });
+    if (garder(m, this.mode, this.lastStart.sources.length > 1 ? (siennes[0] === siennes[1] ? S : siennes) : ['all'])) this.garde = true;
+    return this.garde;
+  }
+
+  // Fini, ou quitté de plein gré : il n'y a plus rien à reprendre.
+  oublierMatch() { if (this.garde) oublier(); this.garde = false; }
+
+  /** Le match gardé, en pause ; « Reprendre » le relance sur une remise en jeu. */
+  reprendreMatch() {
+    const g = garde();
+    if (!g) { mainMenu(this); return false; }
+    const e = g.etat, R = e.reglages, s = this.settings.setup;
+    // Ses réglages redeviennent ceux du jeu : « Recommencer » et « Revanche » rejouent la même affiche.
+    Object.assign(s, { equipes: [e.equipes[e.humains[0].team], e.equipes[1 - e.humains[0].team]], team: e.humains[0].team, difficulty: R.difficulty[0], duration: R.duration, night: R.night, weather: R.weather, offside: R.offside, drawRule: R.drawRule, players: g.mode === 'shootout' ? e.humains.length : s.players });
+    this.startMatch(g.mode, g.sources, { equipes: e.equipes, humans: e.humains, ...R, photo: e });
+    return true;
+  }
+
+  // Reprise : ni entrée des joueurs, ni coup d'envoi raconté. Le terrain est prêt, on attend « Reprendre ».
+  rentrer() {
+    const m = this.match;
+    this.state = 'play';
+    this.garde = true;
+    this.eventSeq = m.reprisA;
+    this.commentator.started = true;
+    this.hud.overlay('');
+    this.audio.stopMusic();
+    this.renderer.director.cut(m.sp.type === 'penalty' ? 'penalty' : 'broadcast');
+    this.pause('Le match vous attend. Il repart sur une remise en jeu.');
   }
 
   // Terrain d'entraînement : un atelier (sim/entrainement.js), sans entrée des joueurs, sans commentaires, sans bilan.
@@ -431,6 +485,7 @@ class App {
     this.state = 'pause';
     this.input.clear();
     for (const seat of this.match.seats) { seat.charge = ''; seat.buffer.type = ''; }
+    this.sauverMatch();
     this.speech.pause(true);
     this.audio.suspend(true);
     pauseMenu(this, note);
@@ -452,6 +507,7 @@ class App {
   restart() {
     const l = this.lastStart;
     if (l.mode === 'entrainement') { this.startAtelier(this.atelier); return; }
+    this.oublierMatch();
     this.commentator.stop();
     this.audio.suspend(false);
     this.speech.pause(false);
@@ -462,6 +518,7 @@ class App {
   }
 
   quit() {
+    this.oublierMatch();
     this.commentator.stop();
     this.audio.stopMusic();
     this.audio.suspend(false);
@@ -510,6 +567,7 @@ class App {
   onMatchEvent(e) {
     const m = this.match, a = this.audio;
     if (e.type === 'goal' || e.type === 'so_goal') { this.mood.goal(e.team); this.goalHandled = false; }
+    if (!m.atelier) this.renderer.players.reagir(m, e);
     if (this.demo) return;
     if (m.atelier) { this.bruitAtelier(m, e); return; }
     this.hud.onEvent(m, e);
@@ -610,7 +668,7 @@ class App {
     else if (phase === 'setpiece') cam.cut(m.sp.type === 'penalty' ? 'penalty' : 'broadcast');
     else if (phase === 'dead' && cam.mode === 'penalty') cam.cut('broadcast');
     else if (phase === 'play' && before === 'sowait') cam.cut('penalty');
-    if (phase === 'over') this.overT = 0;
+    if (phase === 'over') { this.overT = 0; this.oublierMatch(); }
   }
 
   // ------------------------------------------------------------- Ralenti
@@ -693,7 +751,7 @@ class App {
     const seat = m.seats[0];
     if (seat) {
       const result = m.winner < 0 ? 'n' : m.winner === seat.team ? 'v' : 'd';
-      addResult(this.settings, this.mode, this.settings.setup.difficulty, result);
+      addResult(this.settings, this.mode, m.config.difficulty[0], result);
     }
     const title = m.winner < 0 ? 'Match nul' : `Victoire ${m.equipes[m.winner].mots.de_e}`;
     this.hud.overlay('');
@@ -707,12 +765,14 @@ class App {
     requestAnimationFrame((t) => this.frame(t));
     const raw = (now - this.last) / 1000;
     this.last = now;
+    if (!this.veille.image(now)) return;
     if (raw > 0 && raw < 1) { this.frameTimes[this.frameCount % this.frameTimes.length] = raw * 1000; this.frameCount++; }
     const dt = Math.min(0.1, Math.max(0, raw));
     this.input.poll();
     this.menus.spec?.tick?.(dt);
     if (this.avisT > 0 && (this.avisT -= dt) <= 0) this.avisEl.hidden = true;
     this.tick(dt);
+    this.veille.controler(now);
   }
 
   tick(dt) {
@@ -740,6 +800,7 @@ class App {
       if (this.introT > INTRO_TIME) this.kickOff();
     }
     if (this.state === 'replay') this.updateReplay(dt);
+    if (!this.manual && (this.state === 'play' || this.state === 'replay') && (this.gardeT += dt) > GARDE) this.sauverMatch();
 
     const match = this.match;
     if (!paused) {

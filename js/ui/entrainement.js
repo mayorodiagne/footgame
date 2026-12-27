@@ -89,6 +89,6 @@ export function pauseAtelier(app, note, { commandes, options }) {
       { label: 'Quitter', onSelect: () => app.quit() },
     ],
     onBack: () => app.resume(),
-    className: 'pause', padChange: () => {},
+    className: 'pause', prudent: true, garde: true, padChange: () => {},
   });
 }

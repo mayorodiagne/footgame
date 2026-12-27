@@ -119,7 +119,8 @@ export class InputManager {
     this.down.clear();
     this.memoire.clear();
     // Un bouton encore tenu ne compte pas : il faudra le relâcher puis le presser.
-    for (const e of this.etats.values()) { e.memoire.clear(); e.trad.raz(); for (const a of FRONTS) if (e.brut[a]) e.muet.add(a); }
+    // De même pour la direction : le stick poussé en pleine course ne se promène pas dans la pause. Croix et stick à part : un stick usé, qui dérive, laisse la croix répondre.
+    for (const e of this.etats.values()) { e.memoire.clear(); e.trad.raz(); e.muetCroix = !!e.croix; e.muetStick = !!e.stick; for (const a of FRONTS) if (e.brut[a]) e.muet.add(a); }
     for (const s of this.sticks) s.raz();
     const t = this.touch;
     t.x = 0; t.z = 0; t.pass = t.shoot = t.lob = t.skill = t.call = t.sprint = false; t.memoire.clear();
@@ -152,7 +153,7 @@ export class InputManager {
     }
     for (const pad of this.pads) {
       if (this.etats.has(pad.index)) continue;
-      this.etats.set(pad.index, { id: pad.id, pad, brut: creerEtatManette(), memoire: new Memoire(), muet: new Set(), avant: {}, trad: new Traducteur(), dir: '', navAt: 0, tenu: false });
+      this.etats.set(pad.index, { id: pad.id, pad, brut: creerEtatManette(), memoire: new Memoire(), muet: new Set(), avant: {}, muetCroix: true, muetStick: true, trad: new Traducteur(), dir: '', navAt: 0, tenu: false });
       this.onPadChange && this.onPadChange(true, pad.index, pad);
     }
   }
@@ -181,7 +182,11 @@ export class InputManager {
         avant[a] = oui;
         if (front[a]) e.memoire.presser(a);
       }
-      const dir = o.haut || o.z < -MARGE_NAV ? 'up' : o.bas || o.z > MARGE_NAV ? 'down' : o.gauche || o.x < -MARGE_NAV ? 'left' : o.droite || o.x > MARGE_NAV ? 'right' : '';
+      e.croix = o.haut ? 'up' : o.bas ? 'down' : o.gauche ? 'left' : o.droite ? 'right' : '';
+      e.stick = o.z < -MARGE_NAV ? 'up' : o.z > MARGE_NAV ? 'down' : o.x < -MARGE_NAV ? 'left' : o.x > MARGE_NAV ? 'right' : '';
+      if (!e.croix) e.muetCroix = false;
+      if (!e.stick) e.muetStick = false;
+      const dir = (!e.muetCroix && e.croix) || (!e.muetStick && e.stick) || '';
       if (dir && (dir !== e.dir || t >= e.navAt)) {
         e.navAt = t + (dir !== e.dir ? 400 : 160);
         this.onNav && this.onNav(dir, pad.index);

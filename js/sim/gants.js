@@ -8,13 +8,12 @@ import { ACT } from './constants.js';
 import { clamp, len, lerp } from '../core/math.js';
 import { PRED_N, PRED_DT } from './match.js';
 import { assignSeat } from './control.js';
-import { inOwnBox } from './keeper.js';
+import { inOwnBox, plonger } from './keeper.js';
 import { sauter, seCoucher } from './sortie.js';
 import { doTackle } from './actions.js';
 import { liberer } from './partenaire.js';
 
 const PIEDS = 3.2;            // attaquant assez près pour se coucher dans ses pieds (m)
-const LONG = 4.4, COURT = 2.2;      // vitesse du plongeon (m/s) : la même limite que le gardien de l'ordinateur
 
 export function prendreLesGants(m, seat) {
   const k = m.keeperOf(seat.team);
@@ -61,8 +60,7 @@ export function piloterGardien(m, seat, k, input, ix, iz, plonge) {
     return;
   }
   const cote = Math.sign(iz), ecart = (c.z - k.z) * cote, vient = c.t < 1.2 && ecart > 0;
-  m.setAction(k, ACT.DIVE, 0.95, 0, cote);
-  k.vx = 0; k.vz = cote * (vient ? clamp((ecart - 0.75) / Math.max(c.t, 0.16), COURT, LONG + (k.attrs.keep - 82) * 0.04) : LONG);
-  k.gk.diveSide = cote; k.gk.diveY = vient ? clamp(c.y, 0.2, 2.25) : 0.6; k.gk.cote = cote;
-  k.facing = d0 > 0 ? 0 : Math.PI;
+  // Le ballon vient de ce côté : le jeu règle l'élan pour que les gants y soient en même temps que lui. Sinon, il plonge de tout son long.
+  plonger(m, k, cote, vient ? ecart : 9, vient ? c.t : 0.5, vient ? c.y : 0.6);
+  k.gk.cote = cote;
 }

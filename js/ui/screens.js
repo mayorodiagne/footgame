@@ -6,6 +6,7 @@ import { PAS_VUE, manettesMenu, rejoindreMenu } from './ecrans-manettes.js';
 import { PASSES, GARDIENS } from '../sim/control.js';
 import { PASSES_NOMS, entrainementMenu, pauseAtelier } from './entrainement.js';
 import { equipesMenu } from './ecran-equipes.js';
+import { garde, titreReprise } from './reprise.js';
 
 const DURATIONS = [4, 6, 10].map((v) => ({ value: v, label: `${v} minutes` }));
 const DIFFS = DIFFICULTY_NAMES.map((label, value) => ({ value, label }));
@@ -24,12 +25,14 @@ const MODES = {
 // `mode` : celui d'où l'on revient, pour retrouver sa ligne.
 export function mainMenu(app, mode = '') {
   app.rebuildControls = null;          // au prochain choix, chacun reprend une commande libre
+  const g = garde();
   app.menus.show({
     className: 'main', focus: MODES[mode]?.[0],
     title: 'Foot<em>game</em>',
     subtitle: `${app.equipes[0].nom} – ${app.equipes[1].nom} : le grand soir`,
     items: [
-      ...Object.entries(MODES).map(([cle, [label, hint]], i) => ({ label, hint, primary: !i, onSelect: () => equipesMenu(app, cle) })),
+      ...(g ? [{ id: titreReprise(g), label: titreReprise(g).replace(/ ([-:\d])/g, '\u00a0$1').replace('- ', '-\u00a0'), primary: true, onSelect: () => app.reprendreMatch() }] : []),
+      ...Object.entries(MODES).map(([cle, [label, hint]], i) => ({ label, hint, primary: !i && !g, onSelect: () => equipesMenu(app, cle) })),
       { label: 'Entraînement', hint: 'Six ateliers courts', onSelect: () => entrainementMenu(app, () => mainMenu(app)) },
       { label: 'Commandes', onSelect: () => commandsMenu(app, () => mainMenu(app)) },
       { label: 'Options', onSelect: () => optionsMenu(app, () => mainMenu(app)) },
@@ -230,6 +233,17 @@ export function recordMenu(app) {
   });
 }
 
+// Abandonner le match en cours : on demande d'abord, et « Non » est déjà choisi.
+function confirmer(app, titre, oui, faire, retour) {
+  app.menus.show({
+    title: titre,
+    subtitle: app.mode === 'shootout' ? 'La séance en cours sera perdue.' : 'Le match en cours sera perdu.',
+    items: [{ label: 'Non', primary: true, onSelect: retour }, { label: oui, onSelect: faire }],
+    onBack: retour,
+    className: 'pause', prudent: true, garde: true, padChange: () => {},
+  });
+}
+
 export function pauseMenu(app, note = '') {
   if (app.match?.atelier) { pauseAtelier(app, note, { commandes: commandsMenu, options: optionsMenu }); return; }
   const self = () => pauseMenu(app);
@@ -242,11 +256,11 @@ export function pauseMenu(app, note = '') {
       { label: 'Reprendre', primary: true, onSelect: () => app.resume() },
       { label: 'Commandes', onSelect: () => (two ? controlsMenu(app, app.mode, true, self) : commandsMenu(app, self)) },
       { label: 'Options', onSelect: () => optionsMenu(app, self) },
-      { label: 'Recommencer', onSelect: () => app.restart() },
-      { label: 'Quitter', onSelect: () => app.quit() },
+      { label: 'Recommencer', onSelect: () => confirmer(app, 'Recommencer le match ?', 'Oui, recommencer', () => app.restart(), self) },
+      { label: 'Quitter', onSelect: () => confirmer(app, 'Quitter le match ?', 'Oui, quitter', () => app.quit(), self) },
     ],
     onBack: () => app.resume(),
-    className: 'pause', padChange: () => {},
+    className: 'pause', prudent: true, garde: true, padChange: () => {},
   });
 }
 
@@ -258,6 +272,6 @@ export function endMenu(app, html) {
       { label: 'Menu principal', onSelect: () => app.quit() },
     ],
     onBack: () => app.quit(),
-    className: 'end',
+    className: 'end', prudent: true, garde: true, attente: 600,
   });
 }

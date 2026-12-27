@@ -7,7 +7,7 @@ export const DIFFICULTY = [
     // Face à un joueur humain, l'amateur laisse de l'espace, tacle peu et son gardien tarde.
     // contre : portée de son contre sur un tir (m) ; sortie : le gardien ne sort que tout près de lui [délai, avance (s), loin de sa ligne (m)] ;
     // indulgence : ce que coûte au joueur un tacle lancé ou répété.
-    vsHuman: { standOff: 6, commit: 4, tackle: 0.03, duel: 0.5, keeperReact: 0.42, keeperErr: 1.1, gardien: 0.3, contre: 0.25, sortie: [1.2, 0.3, 6], indulgence: 0.3 },
+    vsHuman: { standOff: 6, commit: 4, tackle: 0.03, duel: 0.5, keeperReact: 0.42, keeperErr: 1.1, gardien: 0.3, contre: 0.1, sortie: [1.2, 0.3, 6], indulgence: 0.3 },
   },
   { // Pro
     id: 1, react: 0.26, decide: 0.24, passErr: 0.042, shotErr: 1.1, noise: 0.16, press: 0.65,

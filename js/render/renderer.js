@@ -79,7 +79,7 @@ export class GameRenderer {
   setQuality(q) {
     if (q === this.quality) return;
     this.quality = q;
-    this.players.detail = q !== 'low';
+    this.players.detail = q !== 'low'; this.players.economie = q === 'low';
     this.renderer.shadowMap.enabled = this.sun.castShadow = q !== 'low';
     this.crowd.build(q);
     this.resize();
@@ -103,6 +103,32 @@ export class GameRenderer {
       this.sun.color.set(wet ? 0xdde5ee : 0xfff2da); this.sun.intensity = wet ? 0.8 : 1.9; this.soleil.set(30, 60, 25);
       this.fill.intensity = 0.5;
     }
+  }
+
+  // La carte graphique a tout oublié. Les fichiers sont encore là et y retournent d'eux-mêmes ; reste ce qu'elle avait peint.
+  reconstruire() {
+    // Personne ne doit plus demander à l'ancienne carte d'effacer ce qu'elle n'a plus.
+    const oublier = (o) => { if (o?._listeners) delete o._listeners.dispose; };
+    const E = this.players.effectif;
+    this.scene.traverse((o) => { oublier(o); oublier(o.geometry); oublier(o.skeleton); oublier(o.skeleton?.boneTexture); for (const m of [o.material].flat()) if (m) { oublier(m); for (const v of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u.value)]) if (v?.isTexture) oublier(v); } });
+    if (E) { E.geometries.forEach(oublier); Object.values(E.textures).forEach(oublier); oublier(E.planche.value); }
+    oublier(this.sun.shadow.map); oublier(this.sun.shadow.map?.texture);
+    const { pitchMat } = this.stadium;       // tele.js montre une pelouse peinte à la place : il la repeint lui-même, sur « footgame:image »
+    oublier(pitchMat); for (const u of Object.values(pitchMat.userData.uniformes ?? {})) if (u?.value?.isTexture) oublier(u.value);
+    this.crowd.gens?.repeindre(this.renderer);
+    this.warmUpNeeded = true;
+    this.resize();
+  }
+
+  // Juste après un dessin : vrai si cinq points de l'image sont tout à fait noirs, ou si l'image n'est plus là.
+  noire() {
+    const gl = this.renderer.getContext(), p = this.pixel ??= new Uint8Array(4), l = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    if (gl.isContextLost()) return true;
+    for (const [x, y] of [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.3, 0.7], [0.7, 0.75]]) {
+      gl.readPixels(Math.floor(l * x), Math.floor(h * y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+      if (p[0] || p[1] || p[2]) return false;
+    }
+    return true;
   }
 
   resize() {
@@ -161,6 +187,7 @@ export class GameRenderer {
     this.markers.update(dt);
     this.reperes.update(dt, view.atelier, frame);
     this.director.update(dt, view);
+    this.players.entrer(frame);
     const cam = this.director.camera;
     this.placerOmbre(this.director.look.x, this.director.look.z);
     this.stadium.update(dt, cam);

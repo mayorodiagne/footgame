@@ -21,7 +21,7 @@ const APPUIS = 0.84;    // plus loin que ça (m), il a le temps de s'arrêter ; 
 const DETENTE = 0.32;               // le saut commence ce temps avant la prise (s)
 
 export function creerMains() {
-  return { react: 0, threat: false, holdT: 0, diveVX: 0, diveVZ: 0, diveY: 0, diveSide: 0, feet: false,
+  return { react: 0, threat: false, holdT: 0, diveVX: 0, diveVZ: 0, diveY: 0, diveSide: 0, feet: false, err: 0, lecture: 0,
     appui: -9, bon: false, bien: false, cote: 0, sort: 0, parti: -9, fige: -9, prend: 0, vise: false, viseX: 0, viseZ: 0, piedsT: 0 };
 }
 

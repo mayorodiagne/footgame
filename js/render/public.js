@@ -9,6 +9,7 @@ export const SPECTATEURS = 12;                       // les 4 suivants : stadier
 export const POSE = { ASSIS: 0, DEBOUT: 4, PHOTO: 12 };
 const VUES = [0, 0.61, 1.22];                         // face, 35° et 70° ; le miroir donne l'autre côté
 const CASE = [80, 106], PLANCHE = 2048, COLONNES = 25, LARGE = 1.5, HAUT = 2.15;
+const BANDE = 256;                                  // hauteur d'une bande de la planche (pixels)
 const POSES_IMAGE = 13;                             // les douze premières, puis « tête dans les mains, assis » (13)
 
 let charge = null;
@@ -182,11 +183,17 @@ export class Public {
     }));
   }
 
-  // Chaque spectateur dans chaque pose, sous trois angles, dans une seule image.
+  // La carte graphique a oublié la planche : on la refait, sur la même matière.
+  repeindre(renderer) { this.planche = this.photographier(renderer); this.matImage.uniforms.planche.value = this.planche.texture; }
+
+  // Chaque spectateur dans chaque pose, sous trois angles, dans une seule image. Le lissage des bords demande huit fois
+  // la place de l'image : on la peint par bandes, chacune recopiée sur la planche, et rien de ce qui a servi n'est gardé.
   photographier(renderer) {
-    const cible = new THREE.WebGLRenderTarget(PLANCHE, PLANCHE, { samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
+    const options = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, colorSpace: THREE.NoColorSpace };
+    const cible = new THREE.WebGLRenderTarget(PLANCHE, PLANCHE, { ...options, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    const bande = new THREE.WebGLRenderTarget(PLANCHE, BANDE, { ...options, samples: 4, generateMipmaps: false });
     cible.texture.anisotropy = 2;
-    const scene = new THREE.Scene(), jetable = [];
+    const scene = new THREE.Scene(), jetable = [], depart = { value: 0 };      // première ligne de la bande
     for (let g = 0; g < SPECTATEURS; g++) {
       const { geo, poses } = this.donnees.gens[g], ig = new THREE.InstancedBufferGeometry();
       ig.index = geo.index; ig.setAttribute('position', geo.attributes.position); ig.setAttribute('uv', geo.attributes.uv);
@@ -195,9 +202,9 @@ export class Public {
       ig.setAttribute('iCase', new THREE.InstancedBufferAttribute(new Float32Array(cases), 4));
       ig.instanceCount = cases.length / 4;
       const mat = new THREE.ShaderMaterial({
-        uniforms: { poses: { value: poses }, couleur: { value: this.donnees.couleur }, masque: { value: this.donnees.masque } },
+        uniforms: { poses: { value: poses }, couleur: { value: this.donnees.couleur }, masque: { value: this.donnees.masque }, depart },
         vertexShader: `
-          attribute vec4 iCase; uniform sampler2D poses;
+          attribute vec4 iCase; uniform sampler2D poses; uniform float depart;
           varying vec2 vUv, vCase; varying vec3 vTon, vPeau; varying float vJour;
           void main() {
             vec3 p = texelFetch(poses, ivec2(gl_VertexID, int(iCase.x) * 2), 0).xyz, n = texelFetch(poses, ivec2(gl_VertexID, int(iCase.x) * 2 + 1), 0).xyz;
@@ -206,7 +213,7 @@ export class Public {
             vCase = vec2(p.x / ${LARGE.toFixed(2)} + 0.5, (p.y - 0.05 * p.z) / ${HAUT.toFixed(2)} + 0.03);
             vJour = 0.62 + 0.42 * max(0.0, n.y) + 0.12 * n.x + 0.1 * n.z;
             vUv = uv;
-            vec2 e = (iCase.zw + vCase) * vec2(${CASE[0]}.0, ${CASE[1]}.0) / ${PLANCHE}.0;
+            vec2 e = ((iCase.zw + vCase) * vec2(${CASE[0]}.0, ${CASE[1]}.0) - vec2(0.0, depart)) / vec2(${PLANCHE}.0, ${BANDE}.0);
             gl_Position = vec4(e * 2.0 - 1.0, 0.5 - p.z * 0.2, 1.0);
           }`,
         fragmentShader: `
@@ -226,10 +233,26 @@ export class Public {
     }
     const avant = renderer.getRenderTarget(), fond = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(), ombres = renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = false;
-    renderer.setRenderTarget(cible); renderer.setClearColor(0x808080, 0); renderer.clear();
-    renderer.render(scene, new THREE.Camera());
+    const copie = new THREE.ShaderMaterial({
+      uniforms: { bande: { value: bande.texture }, depart }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      vertexShader: 'void main() { gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D bande; uniform float depart; void main() { gl_FragColor = texelFetch(bande, ivec2(gl_FragCoord.xy - vec2(0.0, depart)), 0); }',
+    });
+    const calque = new THREE.Scene(), feuille = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), copie), oeil = new THREE.Camera(), efface = renderer.autoClear;
+    feuille.frustumCulled = false; calque.add(feuille);
+    renderer.setClearColor(0x808080, 0);
+    cible.scissorTest = true;
+    for (depart.value = 0; depart.value < PLANCHE; depart.value += BANDE) {
+      renderer.autoClear = true;
+      renderer.setRenderTarget(bande); renderer.render(scene, oeil);
+      cible.texture.generateMipmaps = depart.value + BANDE >= PLANCHE;      // une fois, la planche finie
+      cible.scissor.set(0, depart.value, PLANCHE, BANDE);
+      renderer.autoClear = false;
+      renderer.setRenderTarget(cible); renderer.render(calque, oeil);
+    }
+    renderer.autoClear = efface;
     renderer.setRenderTarget(avant); renderer.setClearColor(fond, alpha); renderer.shadowMap.enabled = ombres;
-    jetable.forEach((m) => m.dispose());
+    bande.dispose(); feuille.geometry.dispose(); copie.dispose(); jetable.forEach((m) => m.dispose());
     return cible;
   }
 

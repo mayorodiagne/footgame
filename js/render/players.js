@@ -8,6 +8,7 @@ import { numberTexture, radialTexture } from './textures.js';
 import { N_ACTORS, STRIDE } from './snapshot.js';
 import { Effectif, chargerEffectif, oublierSauf } from './effectif.js';
 import { Humain } from './humain.js';
+import { GantsSimples } from './gants.js';
 
 // Hauteur à l'écran (pixels) à partir de laquelle un personnage passe au niveau de détail supérieur.
 const SEUILS = [420, 130];
@@ -72,6 +73,7 @@ export class PlayerRenderer {
       bootL: make(box(0.24, 0.085, 0.11, 0.05, 0, 0)), bootR: make(box(0.24, 0.085, 0.11, 0.05, 0, 0)),
     };
     this.hair = [make(cap0), make(cap1), make(afro), make(locks), make(mid)];
+    this.gants = new GantsSimples(this.group, mergeGeometries);
     this.hairStyle = new Int8Array(N_ACTORS);
     this.height = new Float32Array(N_ACTORS);
     this.facingPrev = new Float32Array(N_ACTORS);
@@ -112,8 +114,10 @@ export class PlayerRenderer {
     this.time = 0;
     // Chargés à part : le match s'affiche sans les attendre, avec les figurines en attendant.
     this.humains = null;
-    this.detail = true;          // faux en qualité basse : les figurines suffisent
+    this.detail = true;          // faux en qualité basse : les figurines suffisent, sauf pour les gardiens (`vrai`)
     this.camera = null; this.pixels = 1080;
+    // Qualité basse avec de vrais joueurs (télé) : ceux qui sont hors de l'image ne sont ni animés ni dessinés.
+    this.economie = false; this.horsChamp = []; this.vue = new THREE.Matrix4();
     this.arrives = false;        // vrai quand de nouveaux objets attendent d'être envoyés à la carte graphique
     this.effectif = null; this.arbitre = null; this.partis = []; this.tour = 0; this.echec = false;
     this.equiper(equipes);
@@ -156,6 +160,9 @@ export class PlayerRenderer {
   // Après le premier dessin des nouveaux : les matières des anciens ne servent plus.
   jeterPartis() { for (const h of this.partis.splice(0)) h.jeter(); }
 
+  /** Personnage détaillé ou figurine ? Les gardiens sont toujours de vrais joueurs, dès qu'ils sont chargés : eux seuls ont des mains à montrer. */
+  vrai(i) { return !!this.humains && (this.detail || i === 0 || i === 11); }
+
   // Niveau de détail d'après la taille à l'écran, avec une marge pour ne pas hésiter entre deux.
   niveau(h, x, z) {
     const c = this.camera;
@@ -164,6 +171,25 @@ export class PlayerRenderer {
     const haut = 1.8 * this.pixels / (2 * d * Math.tan(c.fov * Math.PI / 360));
     const marge = (n) => (h.niveau <= n ? 0.9 : 1.1);
     return haut > SEUILS[0] * marge(0) ? 0 : haut > SEUILS[1] * marge(1) ? 1 : 2;
+  }
+
+  // Ce que la caméra voit, avec trois mètres de marge pour les corps couchés et les ombres.
+  viser() { const c = this.camera; c.updateMatrixWorld(); this.vue.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); }
+  dansImage(x, z) {
+    const e = this.vue.elements, p = this.camera.projectionMatrix.elements, w = e[3] * x + e[7] + e[11] * z + e[15];
+    return w > -3 && Math.abs(e[0] * x + e[4] + e[8] * z + e[12]) < w + 3 * p[0] && Math.abs(e[1] * x + e[5] + e[9] * z + e[13]) < w + 3 * p[5];
+  }
+
+  // La caméra a bougé après la pose des joueurs (changement de plan) : ceux qui viennent d'entrer dans l'image prennent leur place.
+  entrer(frame) {
+    if (!this.horsChamp.length) return;
+    this.viser();
+    for (const i of this.horsChamp) {
+      const k = i * STRIDE;
+      if (!this.dansImage(frame[k], frame[k + 1])) continue;
+      const h = this.humains[i]; h.root.visible = true; h.detailler(this.niveau(h, frame[k], frame[k + 1])); h.update(frame, k, i, this.anim.actors[i], 0);
+      if (i === 22 && this.carteVue > 0 && h.carton > 0.4) { this.card.visible = true; this.card.matrix.multiplyMatrices(h.bones[h.idx['L Hand']].matrixWorld, this.cardMain); }
+    }
   }
 
   setTeams() {
@@ -247,10 +273,24 @@ export class PlayerRenderer {
       // Lever le bras de côté : rotation autour de l'axe avant.
       const up = this.setPart(L ? p.upperL : p.upperR, i, M.torso, 0, 0.5, side * 0.235, -out, 0, sw, M.a);
       const fo = this.setPart(L ? p.foreL : p.foreR, i, up, 0, -0.29, 0, 0, 0, el, M.b);
-      const gk = i % 11 === 0 && i < 22 ? 1.55 : 1;
-      const hand = this.setPart(L ? p.handL : p.handR, i, fo, 0, -0.28, 0, 0, 0, 0, M.c, gk, gk, gk);
+      const hand = this.setPart(L ? p.handL : p.handR, i, fo, 0, -0.28, 0, 0, 0, 0, M.c);
+      if (i === 0 || i === 11) this.gants.noter(i / 11, L ? 0 : 1, fo, hand);
       if (i === 22 && !L && this.card.visible) this.card.matrix.multiplyMatrices(hand, this.cardOffset);
     }
+  }
+
+  /** Humeur d'après une action (`e` : événement du match) : le tireur se prend la tête, le fautif proteste, les siens applaudissent. */
+  reagir(m, e) {
+    if (!this.humains) return;
+    const h = (i, ...x) => { if (i >= 0 && i < 22 && this.vrai(i)) this.humains[i].reagir(...x); };
+    const proches = (equipe, sauf, nom, duree) => {
+      const s = m.players[sauf], L = m.players.filter((p) => p.team === equipe && p.id !== sauf && p.id % 11 && !p.sentOff);
+      L.sort((a, b) => Math.hypot(a.x - s.x, a.z - s.z) - Math.hypot(b.x - s.x, b.z - s.z)).slice(0, 2).forEach((p, n) => h(p.id, nom, duree, 0.5 + n * 0.35));
+    };
+    if (e.type === 'miss' && e.player >= 0) { h(e.player, 'tete', 2.4, 0.25); proches(e.team, e.player, 'applaudit', 2); }
+    else if (e.type === 'save' && e.player >= 0) { h(e.other, 'tete', 2, 0.35); proches(e.team, e.player, 'applaudit', 2); }
+    else if (e.type === 'foul') h(e.player, 'proteste', 2, 0.6);
+    else if (e.type === 'offside') h(e.player, 'proteste', 1.8, 0.4);
   }
 
   update(frame, dt) {
@@ -266,15 +306,22 @@ export class PlayerRenderer {
     // Le carton reste dans la main tant que le bras de l'arbitre n'est pas redescendu.
     const signal = frame[refK + 9] > 0.5;
     if (signal) this.carteVue = frame[refK + 8];
-    this.card.visible = this.carteVue > 0 && (signal || (this.humains?.[22]?.carton ?? 0) > 0.4);
+    this.card.visible = this.carteVue > 0 && (signal || (this.detail && (this.humains?.[22]?.carton ?? 0) > 0.4));
     if (this.card.visible) this.card.material.color.set(this.carteVue > 1 ? 0xe4122b : 0xffd400);
     else this.carteVue = 0;
-    let sh = 0;
+    // Jeu et ballon arrêtés depuis quand (s) : les joueurs soufflent. Un porteur immobile en plein jeu ne détend personne.
+    const B = N_ACTORS * STRIDE;
+    this.mort = frame[B + 3] || frame[B + 4] || frame[B + 5] || this.enJeu?.() ? 0 : (this.mort || 0) + dt;
+    const trier = this.economie && this.humains && this.camera;
+    if (trier) this.viser();
+    this.horsChamp.length = 0;
+    let sh = 0, simple = 0, tenuSimple = null;
     for (let i = 0; i < N_ACTORS; i++) {
       const k = i * STRIDE;
       const x = frame[k], z = frame[k + 1];
-      const humain = this.humains && this.detail ? this.humains[i] : null;
+      const humain = this.vrai(i) ? this.humains[i] : null;
       if (this.humains) this.humains[i].root.visible = !!humain && frame[k + 13] >= 0.5;
+      if (i % 11 === 0 && i < 22 && (humain || frame[k + 13] < 0.5)) this.gants.cacher(i / 11);
       if (frame[k + 13] < 0.5) {
         for (const key in p) p[key].setMatrixAt(i, M.zero);
         for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, M.zero);
@@ -286,12 +333,13 @@ export class PlayerRenderer {
       const s = this.pose = actor.pose, facing = actor.facing;
       if (i === 22 && frame[k + 9] > 0.5) { s.shR = frame[k + 8] > 0 ? 3.0 : 1.55; s.elR = 0.05; }
       if (humain) {
-        humain.eclairer(this.night);
-        humain.detailler(this.niveau(humain, x, z));
-        humain.update(frame, k, i, actor, dt);
+        humain.eclairer(this.night); humain.mort = this.mort; if (i === 22) humain.signaler(signal, dt);
+        if (trier && !this.dansImage(x, z)) { humain.root.visible = false; humain.x = null; humain.ballonVu = null; this.horsChamp.push(i); }
+        else { humain.detailler(this.niveau(humain, x, z)); humain.update(frame, k, i, actor, dt); }
         for (const key in p) p[key].setMatrixAt(i, M.zero);
         for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, M.zero);
         if (i < 22) this.numbers[i].visible = false;
+        else if (!humain.root.visible) this.card.visible = false;
         else if (this.card.visible) this.card.matrix.multiplyMatrices(humain.bones[humain.idx['L Hand']].matrixWorld, this.cardMain);
         // L'ombre portée suffit ; reste un contact sombre sous les pieds.
         this.q.identity();
@@ -314,7 +362,7 @@ export class PlayerRenderer {
       p.stripe.setMatrixAt(i, M.torso);
       p.band.setMatrixAt(i, M.torso);
       p.collar.setMatrixAt(i, M.torso);
-      const head = this.setPart(p.head, i, M.torso, 0.01, 0.73, 0, 0, -s.twist * 0.6, -s.nod + s.lean * 0.6, M.a);
+      const head = this.setPart(p.head, i, M.torso, 0.01, 0.73, 0, 0, -s.twist * 0.9 + s.tete, -s.nod + s.lean * 0.8, M.a);
       p.nose.setMatrixAt(i, head);
       const style = this.hairStyle[i];
       for (let h = 0; h < 5; h++) this.hair[h].setMatrixAt(i, h === style ? head : M.zero);
@@ -326,6 +374,7 @@ export class PlayerRenderer {
       }
       this.limb(i, root, -1, true); this.limb(i, root, 1, true);
       this.limb(i, root, -1, false); this.limb(i, root, 1, false);
+      if (i === 0 || i === 11) { simple++; tenuSimple = this.gants.poser(i / 11, i, p, M.torso, sc, frame, k, dt) || tenuSimple; }
 
       // Ombres.
       const spread = Math.abs(s.pitch) + Math.abs(s.roll) > 0.6 ? 1.7 : 1;
@@ -345,7 +394,8 @@ export class PlayerRenderer {
         } else this.shadows.setMatrixAt(sh++, M.zero);
       }
     }
-    this.ballonVu = this.humains && this.detail ? this.humains[0].ballonVu || this.humains[11].ballonVu : null;
+    this.ballonVu = this.humains ? this.humains[0].ballonVu || this.humains[11].ballonVu : tenuSimple;
+    this.gants.montrer(simple > 0);
     for (const key in p) p[key].instanceMatrix.needsUpdate = true;
     for (let h = 0; h < 5; h++) this.hair[h].instanceMatrix.needsUpdate = true;
     this.shadows.instanceMatrix.needsUpdate = true;
