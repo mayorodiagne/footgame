@@ -2,6 +2,7 @@
 import { CLES } from '../sim/entrainement.js';
 import { bouton } from '../input/dispositions.js';
 import { TOUCH_LABELS } from '../input/input.js';
+import { lignePleinEcran } from './plein-ecran.js';
 
 export const NOMS = {
   conduite: ['Conduite', 'Des portes à franchir, ballon au pied'],
@@ -86,6 +87,7 @@ export function pauseAtelier(app, note, { commandes, options }) {
       { label: 'Choisir un atelier', onSelect: () => entrainementMenu(app, self, NOMS[cle][0]) },
       { label: 'Commandes', onSelect: () => commandes(app, self) },
       { label: 'Options', onSelect: () => options(app, self) },
+      ...lignePleinEcran(app),
       { label: 'Quitter', onSelect: () => app.quit() },
     ],
     onBack: () => app.resume(),

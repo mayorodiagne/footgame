@@ -30,7 +30,7 @@
   img.decode = function () { var im = this; return im.enAttente ? im.enAttente.then(function () { return decoder.call(im); }) : decoder.call(im); };
   var q = new URLSearchParams(location.search);
   if (q.get('tv') === '0' || (q.get('tv') !== '1' && !/vidaa|hisense/i.test(navigator.userAgent))) return;
-  var CLE = 'lions-et-coqs.tele4', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.8.0';
+  var CLE = 'lions-et-coqs.tele4', REGLAGES = 'lions-et-coqs.v1', VERSION = 'télé 1.9.0';
   leger = true;
   var T = window.__tele = { version: VERSION, niveau: 3, fps: 0, images: 0, manuel: false, essai: true, trace: [] };
   document.documentElement.classList.add('tele');

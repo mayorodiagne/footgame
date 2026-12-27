@@ -25,6 +25,7 @@ export function createSeat(index, team, options = {}) {
     charge: '', chargeT: 0, feinte: '', feinteT: 0, arme: 0,      // appui commencé, et Passe pressée par-dessus : ce sera peut-être une feinte
     chargeSprint: false, chargeSkill: false, chargeCall: false,
     buffer: { type: '', power: 0, t: 0, through: false, driven: false, call: false },
+    inactif: 0,                          // temps depuis la dernière commande, quelle qu'elle soit (s)
     switchCd: 0, lastManual: -10, lastPid: -1, assist: false, assistX: 0, assistZ: 0,
     lastX: 1, lastZ: 0, lentX: 0, lentZ: 0, initialised: false,
     geste: -1,                           // touche Geste tenue pour le gardien (s)

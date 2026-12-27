@@ -221,6 +221,8 @@ ul.manettes li span { opacity: 0.8; font-size: 13.5px; }
 .menu.end .items { flex-direction: row; }
 .menu.end .row { flex: 1; justify-content: center; }
 .menu.pause .row, .menu.options .row, .menu.controls .row, .menu.setup .row { padding-top: 6px; padding-bottom: 6px; }
+/* Fenêtre basse : la page Pause, avec sa ligne « Plein écran », tient entière. */
+@media (max-height: 880px) and (min-width: 600px) { .menu.pause .row { padding-top: 3px; padding-bottom: 3px; } .menu.pause .items { gap: 3px; } }
 
 /* ---------- Tactile ---------- */
 #touch { position: fixed; inset: 0; z-index: 8; pointer-events: none; touch-action: none; }

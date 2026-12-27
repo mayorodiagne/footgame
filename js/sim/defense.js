@@ -1,10 +1,11 @@
 // Défendre : marquer le porteur (rester entre lui et le but, de face), puis lui prendre le ballon.
 // Mêmes règles pour l'ordinateur et pour le joueur. Un tacle debout va chercher le ballon là où il sera ;
 // il réussit surtout sur un ballon découvert, juste après une touche, quand le défenseur est posé.
-import { DT, HALF_L, ACT, SOUFFLE_REVENU } from './constants.js';
+import { DT, HALF_L, BOX_DEPTH, BOX_HALF_W, ACT, SOUFFLE_REVENU } from './constants.js';
 import { clamp, len, segDist, segT } from '../core/math.js';
 import { controlTouch, deflectTouch } from './possession.js';
 import { foulCheck } from './rules.js';
+import { dirigee } from './ai.js';
 
 export const JAMBE = 0.88;          // du bassin au bout du pied tendu (m)
 const PAS = 5.5;                    // le pas du tacle vers le ballon (m/s)
@@ -12,9 +13,9 @@ const TOT = 3 * DT, TARD = 0.2;     // contact au plus tôt, au plus tard, aprè
 const LARGE = 0.24;                 // le pied prend le ballon à cette distance près (m)
 const CORPS = 0.3;                  // une jambe adverse sur le chemin du pied (m)
 const DISTANCE = 1.25;               // du ballon, quand on marque (m)
-const PROTEGE = [-0.26, 0, 0.4];    // un porteur Légende couvre mieux son ballon, un Amateur moins bien
+const PROTEGE = [-0.36, 0, 0.4];    // un porteur Légende couvre mieux son ballon, un Amateur moins bien
 const DECOUVERT = [0.53, 0.66, 0.72];      // ballon assez loin du pied pour être piqué tout seul, selon le niveau du porteur
-const CHOISI = [0, 0.15, 0.44];     // un tacle choisi pendant qu'on marque est plus net qu'un tacle en courant ; il reste plus dur en Pro qu'en Amateur, et en Légende qu'en Pro (DF27)
+const CHOISI = [0, 0.19, 0.48];     // un tacle choisi pendant qu'on marque est plus net qu'un tacle en courant ; il reste plus dur en Pro qu'en Amateur, et en Légende qu'en Pro (DF27)
 // Ce que laisse un tacle : temps où le porteur battu ne touche plus le ballon, puis où il est freiné (s) ; chance de tout manquer quand le ballon n'est pas pris ;
 // temps où le porteur ne reprend pas un ballon effleuré (s) ; élan de ce ballon vers l'avant. Bien posé, un tacle laisse plus : c'est ce qui le paie en Légende, où il réussit moins souvent.
 const BRUT = { perdu: 0.6, freine: 0.4, manque: 0.42, devie: 0.25, avant: 0.4 };
@@ -70,6 +71,8 @@ export function tendreLaJambe(m, p) {
 // Le joueur tacle en marquant, bien sur ses appuis : c'est plus net, et s'il manque il se reprend plus vite. L'Amateur n'a pas changé.
 export const pose = (m, p, c) => c && c.human < 0 && m.diff[c.team].id > 0 && p.human >= 0 && p.elan === 0 && !p.essouffle && m.time - p.marque < APPUIS;
 
+const dansSaSurface = (m, p) => -m.dir(p.team) * p.x > HALF_L - BOX_DEPTH - 1 && Math.abs(p.z) < BOX_HALF_W + 1;
+
 // Le pied arrive : ballon gagné, dévié, manqué, ou faute.
 export function toucherTacle(m, p, rater) {
   const b = m.ball, own = m.owner >= 0 ? m.players[m.owner] : null, c = own && own.team !== p.team ? own : null;
@@ -89,7 +92,8 @@ export function toucherTacle(m, p, rater) {
   const doux = p.human >= 0 && c ? m.diff[c.team].vsHuman?.indulgence ?? 1 : 1, rep = p.tackleRep * doux, jete = p.elan * (m.time - p.vite < 0.5 ? Math.max(doux, 0.7) : doux);
   let faute = homme ? 0.1 + 0.3 * clamp(dos, 0, 1) : c && d < 1.3 ? 0.025 : 0;
   faute += c ? 0.07 * rep + 0.05 * jete : 0;
-  if (p.human < 0) faute *= 2.4 - 0.3 * m.diff[p.team].id;
+  // Un partenaire fait plus de fautes qu'un joueur, sauf dans leur propre surface : un penalty ne se donne pas à la place d'un enfant.
+  if (p.human < 0 && !(dansSaSurface(m, p) && dirigee(m, p.team))) faute *= 2.4 - 0.3 * m.diff[p.team].id;
   if ((homme || c) && m.rng.chance(clamp(faute, 0, 0.9))) { foulCheck(m, p, homme || c, false, dos); return; }
   if (homme || !atteint) { rater(m, p, jete); return; }
   const e = decouvert(m, c), net = pose(m, p, c), suite = net ? NET[m.diff[c.team].id] : BRUT;

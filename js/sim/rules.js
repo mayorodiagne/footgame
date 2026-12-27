@@ -1049,6 +1049,8 @@ function updateShootoutKick(m) {
   else if (b.outKind !== 0) result = 0;
   else if (m.holder >= 0) { result = 0; saved = 1; }
   else if (so.touched && so.t > 1.4) { result = 0; saved = 1; }
+  // Son tir revient du poteau : le tireur n'a pas le droit de le reprendre.
+  else if (so.t > 0.15 && m.owner >= 0 && m.players[m.owner].team === so.turn) result = 0;
   else if (so.t > 3.2) result = 0;
   if (result < 0) return;
   if (so.touched && result === 0) saved = 1;

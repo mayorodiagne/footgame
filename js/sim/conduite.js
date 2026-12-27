@@ -13,6 +13,8 @@ const ARME = 1.5;           // pendant qu'il arme une frappe, foulée allongée 
 const REPOS = 0.07;                 // jamais deux touches plus rapprochées
 export const POURSUITE = 1.35;      // ballon plus loin : le joueur va le chercher
 
+const PERDU = 1.1;                   // un ballon amorti qui retomberait plus loin que ça du joueur est repris (m)
+const VIF = 4;                       // ballon vif, par rapport au joueur (m/s)
 // Distance du ballon à l'instant de la touche : au bout du pied, un peu plus loin quand on va vite.
 const pose = (v) => 0.37 + 0.016 * v;
 
@@ -106,8 +108,19 @@ export function conduire(m) {
     if (b.y < 1.7 && len(b.x - p.x, b.z - p.z) < PORTEE + 0.2) toucher(m, p);
     return;
   }
-  if (p.touchCd > 0 || p.piedAge < REPOS || b.y > 0.6) return;
+  if (p.touchCd > 0 || p.piedAge < REPOS) return;
+  if (b.y > 0.6) { rattraper(m, p); return; }
   decider(m, p);
+}
+
+// Ballon amorti en l'air, et le joueur a changé d'avis avant qu'il retombe : tant qu'il l'a contre lui, il le redirige,
+// sans le retenir : le ballon continue de tomber.
+function rattraper(m, p) {
+  const b = m.ball;
+  if (b.y > 1.5 || b.vy > 1.5 || len(b.x - p.x, b.z - p.z) > PORTEE) return;
+  const T = (b.vy + Math.sqrt(b.vy * b.vy + 2 * GRAVITY * (b.y - BALL_R))) / GRAVITY;
+  avancer(m, p, T);
+  if (len(b.x + b.vx * T - m.avX, b.z + b.vz * T - m.avZ) > PERDU) toucher(m, p, true);
 }
 
 // Ballon un peu loin : le joueur se jette vers lui pour l'avoir au bout du pied.
@@ -141,15 +154,15 @@ function decider(m, p) {
 }
 
 // Le contact : le ballon part vers l'endroit où le joueur le retrouvera.
-function toucher(m, p) {
+function toucher(m, p, encore = false) {
   if (!controlTouch(m, p)) return;
   const b = m.ball;
   b.curl = 0; b.dip = 0;
   p.piedAge = 0;
   // Ballon en l'air : amorti de la poitrine ou de la cuisse, il retombe devant le joueur.
   if (b.y > 0.6) {
-    b.vy = -1;
-    const T = (-1 + Math.sqrt(1 + 2 * GRAVITY * (b.y - BALL_R))) / GRAVITY, l = pose(len(p.vx, p.vz)) + 0.1;
+    b.vy = encore ? Math.min(b.vy, -1) : -1;
+    const T = (b.vy + Math.sqrt(b.vy * b.vy + 2 * GRAVITY * (b.y - BALL_R))) / GRAVITY, l = pose(len(p.vx, p.vz)) + 0.1;
     avancer(m, p, T);
     const vx = (m.avX + Math.cos(p.facing) * l - b.x) / T, vz = (m.avZ + Math.sin(p.facing) * l - b.z) / T, v = len(vx, vz), k = v > 9 ? 9 / v : 1;
     b.vx = vx * k; b.vz = vz * k;
@@ -218,6 +231,11 @@ export function accueillir(m, p) {
   if (b.y > 0.6) {
     const v2 = (b.vx - p.vx) ** 2 + (b.vz - p.vz) ** 2;
     p.piedT = clamp(Math.min((d - 0.34) / Math.max(vers, 1), (d * vers) / Math.max(v2, 1)), 0, 0.12);
-  } else p.piedT = clamp((d - 0.5) / Math.max(vers, 1), 0, 0.12);
+  } else {
+    p.piedT = clamp((d - 0.5) / Math.max(vers, 1), 0, 0.12);
+    // Un ballon vif qui passe à côté est pris au plus près, pas quand il est déjà parti.
+    const v2 = (b.vx - p.vx) ** 2 + (b.vz - p.vz) ** 2;
+    if (v2 > VIF * VIF) p.piedT = Math.min(p.piedT, (d * Math.max(vers, 0)) / v2);
+  }
   if (p.piedT < DT) { p.piedT = 0; toucher(m, p); }
 }

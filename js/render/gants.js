@@ -7,6 +7,7 @@ import { BALL_AT, F } from './snapshot.js';
 const HAUT = 0.29, AVANT = 0.28;          // bras et avant-bras de la figurine (m)
 const BALLON = 0.16;                      // rayon du ballon tel qu'il est dessiné
 const TAILLE = 1.25;
+const CHUTE = 1.4;                        // des mains au pied, sur les trois images d'un dégagement éclair (m)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), doux = (u) => u * u * (3 - 2 * u);
 
 // `sens` : +1, la paume regarde vers +z (main gauche) ; -1, main droite. Les doigts pendent vers -y, un peu refermés.
@@ -79,6 +80,8 @@ export class GantsSimples {
       // Dégagement : il lâche le ballon, qui tombe devant lui jusqu'au pied qui part.
       if (g.chute === undefined) g.chute = g.de.copy(g.vu);
       p.set(frame[k] + frame[k + F.AX] * 0.62 * E, 0.46 * E, frame[k + 1] + frame[k + F.AZ] * 0.62 * E);
+      // Dégagement éclair, ballon tenu haut : il tombe un peu plus près des mains, sans jamais sauter.
+      d.subVectors(p, g.de); const long = d.length(); if (long > CHUTE) p.copy(g.de).addScaledVector(d, CHUTE / long);
       g.vu.copy(g.de).lerp(p, pied); g.tient = true; g.prise = -1;
     } else {
       if (g.tient) { g.ecart.subVectors(g.vu, b); g.lache = g.ecart.length() < 2.2 ? 0.12 : 0; }

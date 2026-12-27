@@ -20,6 +20,7 @@ import { loadSettings, addResult } from './ui/storage.js';
 import { mainMenu, pauseMenu, endMenu } from './ui/screens.js';
 import { garde, garder, oublier } from './ui/reprise.js';
 import { regleeOuConnue } from './ui/ecrans-manettes.js';
+import { PleinEcran, TOUCHE, possible } from './ui/plein-ecran.js';
 import { NOMS_TACTILES, momentManette, nomsTactiles, situation } from './ui/touches.js';
 import { installTestApi } from './testapi.js';
 import { Veille } from './veille.js';
@@ -52,6 +53,7 @@ class App {
     this.avisEl = document.getElementById('avis');
     this.avisT = 0;
     this.menus = new Menus(document.getElementById('menu'));
+    this.pleinEcran = new PleinEcran(this);
     this.mood = new Mood();
     this.chants = [{ force: 0, mesure: 0 }, { force: 0, mesure: 0 }];
     this.replayBuffer = new ReplayBuffer(12);
@@ -145,6 +147,8 @@ class App {
   }
 
   onKey(code, e) {
+    if (code === TOUCHE.code && possible()) { e.preventDefault(); if (!e.repeat) this.pleinEcran.basculer(); return; }
+    if (code === 'Escape' && this.pleinEcran.vientDeSortir) { e.preventDefault(); return; }
     if (this.menus.open) { if (this.menus.spec.capte?.({ type: 'touche', code, repete: e.repeat })) { e.preventDefault(); return; } this.menus.key(code, e); return; }
     if (code === 'Escape') { e.preventDefault(); if (!e.repeat) this.pause(); return; }
     if (code === 'Backspace' && this.match?.atelier) { e.preventDefault(); if (!e.repeat) this.refaire(); return; }

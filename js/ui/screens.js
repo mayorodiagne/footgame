@@ -7,6 +7,7 @@ import { PASSES, GARDIENS } from '../sim/control.js';
 import { PASSES_NOMS, entrainementMenu, pauseAtelier } from './entrainement.js';
 import { equipesMenu } from './ecran-equipes.js';
 import { garde, titreReprise } from './reprise.js';
+import { TOUCHE, lignePleinEcran, possible } from './plein-ecran.js';
 
 const DURATIONS = [4, 6, 10].map((v) => ({ value: v, label: `${v} minutes` }));
 const DIFFS = DIFFICULTY_NAMES.map((label, value) => ({ value, label }));
@@ -36,6 +37,7 @@ export function mainMenu(app, mode = '') {
       { label: 'Entraînement', hint: 'Six ateliers courts', onSelect: () => entrainementMenu(app, () => mainMenu(app)) },
       { label: 'Commandes', onSelect: () => commandsMenu(app, () => mainMenu(app)) },
       { label: 'Options', onSelect: () => optionsMenu(app, () => mainMenu(app)) },
+      ...lignePleinEcran(app),
       { label: 'Bilan', onSelect: () => recordMenu(app) },
     ],
     footer: 'Flèches ou ZQSD pour choisir · Entrée pour valider · Échap pour revenir · Souris et manette acceptées',
@@ -107,7 +109,7 @@ const commandesVues = (app) => [...(app.isTouch && !app.input.connectedPads().le
 export function commandsMenu(app, back) {
   app.menus.show({
     title: 'Commandes',
-    html: keyTable(app, commandesVues(app)) + conseils(colonnes(app, commandesVues(app))) + '<p class="tips">En mode 1 joueur, les deux jeux de touches et la manette fonctionnent. Pause : Échap, ou le petit bouton de droite de la manette.</p>',
+    html: keyTable(app, commandesVues(app)) + conseils(colonnes(app, commandesVues(app))) + '<p class="tips">En mode 1 joueur, les deux jeux de touches et la manette fonctionnent. Pause : Échap, ou le petit bouton de droite de la manette.' + (possible() && !app.isTouch ? ` Plein écran : touche ${TOUCHE.nom}, Échap pour en sortir.` : '') + '</p>',
     items: [{ label: 'Retour', primary: true, onSelect: back }],
     onBack: back,
     className: 'commands', padChange: () => commandsMenu(app, back),
@@ -256,6 +258,7 @@ export function pauseMenu(app, note = '') {
       { label: 'Reprendre', primary: true, onSelect: () => app.resume() },
       { label: 'Commandes', onSelect: () => (two ? controlsMenu(app, app.mode, true, self) : commandsMenu(app, self)) },
       { label: 'Options', onSelect: () => optionsMenu(app, self) },
+      ...lignePleinEcran(app),
       { label: 'Recommencer', onSelect: () => confirmer(app, 'Recommencer le match ?', 'Oui, recommencer', () => app.restart(), self) },
       { label: 'Quitter', onSelect: () => confirmer(app, 'Quitter le match ?', 'Oui, quitter', () => app.quit(), self) },
     ],

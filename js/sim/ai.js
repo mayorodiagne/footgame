@@ -17,12 +17,33 @@ import { figurant } from './entrainement.js';
 const SEUL = [4.5, 4, 3.8];      // le joueur plus près que ça du ballon s'en occupe ; sinon un partenaire presse (m)
 export const TACLE_IA = Object.freeze({ ouvert: 8, couvert: 3.4 });
 export const KEEP_OUT = 6;      // rayon autour du ballon réservé aux joueurs désignés
+const ABSENT = 1.5;             // manette posée : aucune commande depuis ce temps (s)
+const LACHE = 0.5;              // un duel que le joueur ne tient plus depuis ce temps (s) : un partenaire s'en mêle
+// Ballon sur l'aile, près de notre but : un homme sur le porteur, un en couverture, les autres rentrent. `hommes` : attaquants pris un par un, à moins de
+// `portee` du but et `large` de l'axe ;
+// `postes` : places gardées devant le but, [distance de la ligne, vers le côté du ballon] (m).
+const AILE = { fond: 30, bord: 12, hommes: 4, portee: 30, large: 19, postes: [[5.5, 2.5], [9, -1.5], [6.5, -6]], tenu: 3.5, marge: 2.5 };
+// Une équipe soignée (`soin`) ne laisse pas son but ouvert : celle de la Légende, et celle d'un joueur en Pro. L'ordinateur Amateur ou Pro garde
+// ses défauts : c'est ce qui laisse sa chance à un enfant. En Amateur, deux enfants face à face gardent aussi un jeu ouvert.
+export function dirigee(m, t) {
+  for (let i = 0; i < m.seats.length; i++) if (m.seats[i].team === t) return true;
+  return false;
+}
+// Joueur dirigé dont la manette est posée : son équipe joue comme s'il n'était pas là.
+const parti = (m, p) => p.human >= 0 && m.seats[p.human].inactif > ABSENT;
 
 export function createTeamAI() {
-  return { presser: -1, second: -1, chaser: -1, cover: -1, lastPresser: -1, pressRequest: 0, equipe: 0, tient: 0, tientVu: 0, habitude: 0, serreVu: -9, runCd: 1, markUsed: new Uint8Array(22), oppDone: new Uint8Array(22) };
+  return { presser: -1, second: -1, chaser: -1, cover: -1, lastPresser: -1, pressRequest: 0, equipe: 0, tient: 0, tientVu: 0, duelT: -9, duelVu: -9, soin: false, aile: false, habitude: 0, serreVu: -9, runCd: 1, markUsed: new Uint8Array(22), oppDone: new Uint8Array(22) };
+}
+
+// Une commande, n'importe laquelle : stick, bouton tenu ou bref, clavier, tactile ou manette. `manette` et `clavier` n'en sont pas, ils disent d'où elles viennent.
+function commande(input) {
+  for (const k in input) { const v = input[k]; if (v && k !== 'manette' && k !== 'clavier' && (typeof v !== 'number' || Math.abs(v) > 0.15)) return true; }
+  return false;
 }
 
 export function updateAI(m) {
+  for (let i = 0; i < m.seats.length; i++) { const s = m.seats[i]; s.inactif = commande(m.inputs[i]) ? 0 : s.inactif + DT; }
   for (let t = 0; t < 2; t++) {
     const a = m.ai[t];
     if (a.pressRequest > 0) a.pressRequest -= DT;
@@ -174,18 +195,21 @@ function planTeam(m, t) {
 
   for (let i = first + 1; i < last; i++) {
     const p = m.players[i];
-    p.ai.job = 'shape';
+    p.ai.job = 'shape'; p.ai.vite = false;
     p.ai.mark = -1;
     anchor(m, p, attack, ballU, ballV);
   }
   team.presser = -1; team.second = -1; team.chaser = -1; team.cover = -1;
 
   // Humain de l'équipe proche du ballon : l'IA ne se jette pas en plus.
+  team.soin = m.diff[t].id === 2 || m.diff[t].id === 1 && dirigee(m, t);
+  if (attack) team.aile = false;
   let humanNear = 99, humanMarque = false, tenant = null;
   for (let i = 0; i < m.seats.length; i++) {
     const s = m.seats[i];
     if (s.team !== t) continue;
     const p = m.players[s.pid];
+    if (parti(m, p)) continue;
     const dd = len(p.x - b.x, p.z - b.z);
     if (dd < humanNear) { humanNear = dd; tenant = p; humanMarque = m.time - m.players[s.pid].marque < 0.3; }
   }
@@ -202,7 +226,8 @@ function planTeam(m, t) {
     }
     let human = 99;
     for (let i = 0; i < m.seats.length; i++) {
-      if (m.seats[i].team === t) human = Math.min(human, m.timeToBall(m.players[m.seats[i].pid]));
+      const p = m.players[m.seats[i].pid];
+      if (p.team === t && !parti(m, p)) human = Math.min(human, m.timeToBall(p));
     }
     // En passe adverse, on n'intercepte que si c'est jouable.
     const worth = best >= 0 && (loose || !inFlight || bt < m.pass.t + 1.1);
@@ -251,15 +276,81 @@ function spaceOut(m, t) {
   }
 }
 
-function nearestFree(m, t, x, z, maxD, used) {
+function nearestFree(m, t, x, z, maxD, used, depuis = 1, jusque = 10) {
   let best = -1, bd = maxD;
   for (let i = t * 11 + 1; i < t * 11 + 11; i++) {
     const p = m.players[i];
-    if (used[i] || p.sentOff || !libre(p)) continue;
+    if (used[i] || p.sentOff || !libre(p) || p.slot < depuis || p.slot > jusque) continue;
     const d = len(p.x - x, p.z - z);
     if (d < bd) { bd = d; best = i; }
   }
   return best;
+}
+
+// Le mieux placé des défenseurs et des milieux prend cet adversaire, entre lui et le but.
+function prendre(m, t, opp, gx, tight, vite = false) {
+  const b = m.ball, diff = m.diff[t], used = m.ai[t].markUsed;
+  const o = m.players[opp];
+  let best = -1, bd = 17;
+  for (let i = t * 11 + 1; i < t * 11 + 8; i++) {
+    const p = m.players[i];
+    if (used[i] || p.sentOff || !libre(p)) continue;
+    const dd = len(p.ai.tx - o.x, p.ai.tz - o.z) * 0.6 + len(p.x - o.x, p.z - o.z) * 0.4;
+    if (dd < bd) { bd = dd; best = i; }
+  }
+  if (best < 0) return false;
+  used[best] = 1;
+  const p = m.players[best];
+  p.ai.job = 'mark'; p.ai.vite = vite;
+  p.ai.mark = opp;
+  const nx = gx - o.x, nz = -o.z, n = len(nx, nz) || 1;
+  const bx = b.x - o.x, bz = b.z - o.z, bn = len(bx, bz) || 1;
+  const goalSide = 2.6 - tight * 1.3;
+  const lane = diff.lanes * 0.9;
+  const mx = o.x + o.vx * 0.3 + (nx / n) * goalSide + (bx / bn) * lane;
+  const mz = o.z + o.vz * 0.3 + (nz / n) * goalSide + (bz / bn) * lane;
+  p.ai.tx += (mx - p.ai.tx) * tight;
+  p.ai.tz += (mz - p.ai.tz) * tight;
+  return true;
+}
+
+// Les places devant le but : chacune est tenue, par un homme déjà là, le joueur compris, ou par le défenseur ou le milieu libre le plus proche.
+function garderLeBut(m, t, gx) {
+  const b = m.ball, d = m.dir(t), used = m.ai[t].markUsed, cote = Math.sign(b.z) || 1;
+  for (let k = 0; k < AILE.postes.length; k++) {
+    const x = gx + d * AILE.postes[k][0], z = cote * AILE.postes[k][1]; let best = -1, bd = 24, la = false;
+    for (let i = t * 11 + 1; i < t * 11 + 11; i++) {
+      const p = m.players[i]; if (p.sentOff) continue;
+      if (p.human >= 0) { la ||= !parti(m, p) && len(p.x - x, p.z - z) < AILE.tenu; continue; }
+      if (p.slot > 7) continue;
+      if (used[i]) { la ||= p.ai.job !== 'press' && len(p.ai.tx - x, p.ai.tz - z) < AILE.tenu; continue; }
+      const e = len(p.x - x, p.z - z); if (libre(p) && e < bd) { bd = e; best = i; }
+    }
+    if (la || best < 0) continue;
+    used[best] = 1; const p = m.players[best]; p.ai.job = 'recover'; p.ai.vite = true; p.ai.tx = x; p.ai.tz = z;
+  }
+}
+
+// Ballon sur l'aile près de notre but, ou passe adverse qui arrive dans nos trente-cinq derniers mètres : chaque attaquant devant le but a son
+// homme, et les places devant le but sont tenues, avant que d'autres ne sortent aider sur le côté. Vrai si le ballon est sur l'aile.
+function garderLaSurface(m, t, gx, carrier) {
+  const team = m.ai[t], b = m.ball, d = m.dir(t), done = team.oppDone;
+  const vise = !carrier && m.receiver >= 0 ? m.players[m.receiver] : null, u = Math.min(b.x * d, vise ? vise.x * d : 99);
+  if (u > -HALF_L * 0.33) return team.aile = false;
+  const marge = team.aile ? AILE.marge : 0, aile = team.aile = HALF_L + u < AILE.fond + marge && Math.abs(b.z) > AILE.bord - marge;      // sans marge, un porteur qui longe la limite faisait hésiter toute la défense
+  if (!aile && !vise) return false;
+  for (let n = 0; n < AILE.hommes; n++) {
+    let opp = -1, od = AILE.portee;
+    for (let i = (1 - t) * 11 + 1; i < (1 - t) * 11 + 11; i++) {
+      const o = m.players[i], e = len(o.x - gx, o.z);
+      if (!done[i] && !o.sentOff && o !== carrier && Math.abs(o.z) < AILE.large && e < od) { od = e; opp = i; }
+    }
+    if (opp < 0) break;
+    done[opp] = 1;
+    prendre(m, t, opp, gx, 1, true);
+  }
+  garderLeBut(m, t, gx);
+  return aile;
 }
 
 function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
@@ -271,7 +362,8 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
   const used = team.markUsed;
   used.fill(0);
   if (team.chaser >= 0) used[team.chaser] = 1;
-  const ballU = b.x * d / HALF_L;
+  const ballU = b.x * d / HALF_L, soin = team.soin, done = team.oppDone;
+  done.fill(0);
 
   const carrier = owner && owner.team !== t && m.holder < 0 ? owner : null;
   if (!carrier) team.tient = 0;
@@ -288,21 +380,39 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
       if (s < bs) { bs = s; best = i; }
     }
     // En Légende, un partenaire presse aussi, sauf si le joueur marque : c'est alors son duel.
-    const humanDoes = humanNear < SEUL[diff.id] && (diff.id < 2 || humanMarque) && team.pressRequest <= 0;
+    let humanDoes = humanNear < SEUL[diff.id] && (diff.id < 2 || humanMarque) && team.pressRequest <= 0, couvre = false;
+    // Le duel est au joueur tant qu'il le tient : entre le porteur et le but, et en mouvement. Dépassé mais lancé vers le ballon, un
+    // partenaire se place derrière lui, sans toucher au ballon ; immobile ou parti ailleurs, un partenaire prend le porteur et le lui rend dès qu'il revient.
+    if (humanNear < SEUL[diff.id]) { if (m.time - team.duelVu > 0.3) team.duelT = m.time; team.duelVu = m.time; }      // un duel qui commence : il a sa demi-seconde
+    if (humanDoes && !humanMarque) {
+      const rx = b.x - tenant.x, rz = b.z - tenant.z;
+      const lance = (tenant.vx * rx + tenant.vz * rz) / (len(rx, rz) || 1) > 0.6, devant = len(tenant.x - gx, tenant.z) < len(carrier.x - gx, carrier.z) + 0.4;
+      if (tenant.action !== ACT.NONE || devant && (lance || len(tenant.vx, tenant.vz) > 0.8)) team.duelT = m.time;
+      if (m.time - team.duelT > LACHE) { if (!lance) humanDoes = false; else couvre = diff.id > 0 || !dirigee(m, 1 - t); }      // en Amateur, pas contre un autre joueur : un dribble réussi reste une occasion
+    } else team.duelT = m.time;
     const gu = -(b.x - gx) * -d;
     const wait = diff.id === 0 && gu > 50 && bs > 16;   // l'amateur ne presse pas haut
     if (best >= 0 && !humanDoes && !wait) {
       team.presser = best; team.lastPresser = best; used[best] = 1;
       m.players[best].ai.job = 'press';
     }
+    const aile = soin && garderLaSurface(m, t, gx, carrier);
+    if (couvre) {
+      const nx = gx - carrier.x, nz = -carrier.z, n = len(nx, nz) || 1, x = carrier.x + carrier.vx * 0.4 + (nx / n) * 2.6, z = carrier.z + carrier.vz * 0.4 + (nz / n) * 2.6;
+      const s = nearestFree(m, t, x, z, 16, used);
+      if (s >= 0) { used[s] = 1; const p = m.players[s]; p.ai.job = 'second'; p.ai.tx = x; p.ai.tz = z; }
+    }
     // Contre un joueur, la défense Pro de l'ordinateur se laisse attirer : un second défenseur vient aider sur le porteur et laisse un homme
     // libre. Pas en face à face : la défense y est celle d'un joueur.
     const attire = diff.vsHuman.attire !== undefined && ballU < diff.vsHuman.attire && m.seats.length > 0 && !m.seats.some((q) => q.team === t);
-    const two = team.pressRequest > 0 || (diff.pressers > 1 && ballU < 0.45) || ballU < -0.68 || attire;
+    const two = team.pressRequest > 0 || !aile && ((diff.pressers > 1 && ballU < 0.45) || ballU < -0.68 || attire);
     // Pressing d'équipe : un homme de plus, sur l'autre solution de passe.
     let prise = null;
     for (let n = two ? team.equipe > 0 ? 2 : 1 : 0; n > 0; n--) {
-      const s = nearestFree(m, t, b.x - d * 3, b.z * 0.8, team.pressRequest > 0 ? 45 : 16, used);
+      // Le second homme vient du milieu : un défenseur qui sort laisse le but ouvert derrière lui. Un attaquant, seulement s'il est le plus près et derrière le ballon.
+      const milieu = soin && team.pressRequest <= 0, px = b.x - d * 3, pz = b.z * 0.8;
+      let s = nearestFree(m, t, px, pz, team.pressRequest > 0 ? 45 : 16, used, milieu ? 5 : 1);
+      if (milieu && s >= 0 && m.players[s].slot > 7 && (m.players[s].x - b.x) * d > 0) s = nearestFree(m, t, px, pz, 16, used, 5, 7);
       if (s >= 0) {
         used[s] = 1; if (!prise) team.second = s;
         const p = m.players[s];
@@ -360,6 +470,7 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
     }
   }
 
+  if (!carrier && soin && m.pass.active && m.pass.team !== t) garderLaSurface(m, t, gx, null);      // la passe ou le centre est en l'air
   team.tientVu = m.time;
 
   // Repli : à la perte du ballon, ceux qui sont restés devant reviennent vite derrière lui.
@@ -372,8 +483,6 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
   }
 
   // Marquage : les adversaires les plus dangereux d'abord.
-  const done = team.oppDone;
-  done.fill(0);
   const tight = diff.markTight;
   for (let k = 0; k < 6; k++) {
     let opp = -1, ou = 1e9;
@@ -385,27 +494,7 @@ function planDefence(m, t, owner, humanNear, humanMarque, tenant) {
     }
     if (opp < 0 || ou > 16) break;
     done[opp] = 1;
-    const o = m.players[opp];
-    let best = -1, bd = 17;
-    for (let i = t * 11 + 1; i < t * 11 + 8; i++) {
-      const p = m.players[i];
-      if (used[i] || p.sentOff || !libre(p)) continue;
-      const dd = len(p.ai.tx - o.x, p.ai.tz - o.z) * 0.6 + len(p.x - o.x, p.z - o.z) * 0.4;
-      if (dd < bd) { bd = dd; best = i; }
-    }
-    if (best < 0) continue;
-    used[best] = 1;
-    const p = m.players[best];
-    p.ai.job = 'mark';
-    p.ai.mark = opp;
-    const nx = gx - o.x, nz = -o.z, n = len(nx, nz) || 1;
-    const bx = b.x - o.x, bz = b.z - o.z, bn = len(bx, bz) || 1;
-    const goalSide = 2.6 - tight * 1.3;
-    const lane = diff.lanes * 0.9;
-    const mx = o.x + o.vx * 0.3 + (nx / n) * goalSide + (bx / bn) * lane;
-    const mz = o.z + o.vz * 0.3 + (nz / n) * goalSide + (bz / bn) * lane;
-    p.ai.tx += (mx - p.ai.tx) * tight;
-    p.ai.tz += (mz - p.ai.tz) * tight;
+    prendre(m, t, opp, gx, tight);
   }
 }
 
@@ -549,7 +638,8 @@ function steer(m, p) {
     return;
   }
   const dist = len(a.tx - p.x, a.tz - p.z);
-  const sprint = (a.job === 'run' && dist > 2) || dist > 11 || ((a.job === 'mark' || a.job === 'recover') && dist > 4);
+  // Celui qui couvre court aussi : au petit trot, il se laissait dépasser par un porteur lancé.
+  const sprint = (a.job === 'run' && dist > 2) || dist > 11 || ((a.job === 'mark' || a.job === 'recover') && dist > (a.vite ? 2 : 4)) || (a.job === 'cover' && dist > 3 && m.ai[p.team].soin);
   goTo(p, a.tx, a.tz, sprint, a.job === 'shape' ? 0.85 : 1);
   // Contournement du ballon : ne pas traîner dans les pieds du porteur.
   const bx = p.x - b.x, bz = p.z - b.z, bd = len(bx, bz);

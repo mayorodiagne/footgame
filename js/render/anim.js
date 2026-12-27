@@ -41,7 +41,7 @@ export function tientTouche(frame, k, i) {
 export function stateOf(frame, k, i) {
   const state = OF_ACTION[frame[k + F.ACTION]];
   if (state !== undefined) return state;
-  if (i < 22 && i % 11 === 0 && frame[k + F.SPEED] < 2) return S.ready;    // gardien sur ses appuis
+  if (i < 22 && i % 11 === 0 && frame[k + F.SPEED] < 2 && frame[k + F.APPEL] >= 0) return S.ready;    // gardien sur ses appuis ; ballon au pied, il se tient comme un tireur
   if (tientTouche(frame, k, i)) return S.throw;
   return S.loco;
 }

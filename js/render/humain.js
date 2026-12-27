@@ -206,7 +206,7 @@ export class Humain {
     // Chacun part d'un autre moment de la foulée et de la respiration.
     this.phase = (this.fiche.i * 0.618) % 1; this.temps = this.fiche.i * 0.37; this.x = null; this.geste = null; this.allure = null; this.wDebout = 1; this.wCalc = 0; this.wArret = 0; this.vit = 0; this.pousse = 0;
     this.verrou = [null, null]; this.appui = [null, null]; this.pied = [null, null]; this.balle = null; this.ballonContact = new THREE.Vector3(); this.clePrec = ''; this.las = 0; this.buste = 0; this.touche = null; this.ballonTouche = new THREE.Vector3(); this.vx = 0; this.vz = 0;
-    this.yTete = null; this.yPrise = null; this.deltaTete = null; this.prise = null; this.lache = null; this.vu = null; this.chute = null; this.ballonVu = null; this.wGarde = 0; this.wAppui = 0; this.wMarque = 0; this.hanches = 0; this.ouvert = 0; this.eveil = 1; this.cap = 0; this.decal = new THREE.Vector3(); this.fondu = 0; this.etatPrec = ''; this.wBras = 0; this.bras = 0;
+    this.yTete = null; this.yPrise = null; this.deltaTete = null; this.prise = null; this.lache = null; this.vu = null; this.chute = null; this.ballonVu = null; this.wGarde = 0; this.wAppui = 0; this.frappeur = 0; this.tireur = false; this.wMarque = 0; this.hanches = 0; this.ouvert = 0; this.eveil = 1; this.cap = 0; this.decal = new THREE.Vector3(); this.fondu = 0; this.etatPrec = ''; this.wBras = 0; this.bras = 0;
     this.regard = 0; this.vRegard = 0; this.hauteur = 0; this.tourne = 0; this.vTourne = 0; this.couche = 0; this.serre = 1; this.appel = 0; this.cours = null; this.calme = 0; this.pause = null; this.pauseAvant = null; this.wPause = 1; this.humeur = null; this.mort = 0; this.baisse = 0;
   }
 
@@ -276,10 +276,11 @@ export class Humain {
     let bas = Math.atan2(1.6 - frame[BALL_AT + 1], Math.max(d, 1.2));
     const coup = (periode, longueur, d0 = 0) => (t + i * 1.73 + d0) % periode < longueur;
     if (!marque) {
-      if (d < 1.7 && i < 22) {
+      if (d < (this.tireur ? 3 : 1.7) && i < 22) {
         // Ballon au pied : un œil dessus, puis il lève la tête et cherche un partenaire, d'un côté puis de l'autre.
+        // Le gardien qui va tirer regarde le ballon, puis sa cible, droit devant lui.
         const leve = coup(1.7, v > 6 ? 1.15 : 0.95), cote = coup(3.4, 1.7) ? 1 : -1;
-        if (leve) { a = cote * (v > 6 ? 0.18 : 0.5); bas = 0.04; } else { a *= 0.6; bas = 0.5; }
+        if (leve && this.tireur && v < 1) { a = 0; bas = 0.04; } else if (leve) { a = cote * (v > 6 ? 0.18 : 0.5); bas = 0.04; } else { a *= 0.6; bas = 0.5; }
       } else if (v > 4 && Math.abs(a) > 1.75) {
         // Il court dos au ballon : il regarde sa course, avec des coups d'œil par-dessus l'épaule.
         if (!coup(2.6, 0.75)) { a = 0; bas = 0.06; }
@@ -356,12 +357,12 @@ export class Humain {
     if (p < 0) o.copy(N[b]); else o.copy(N[p]).conjugate().multiply(N[b]);
   }
 
-  // Joueur arrêté : prêt à jouer tant que le jeu vit ; ballon arrêté ou loin, il se détend, mains sur les hanches, ou sur les genoux s'il est vidé.
+  // Joueur arrêté : prêt à jouer tant que le jeu vit ; gardien qui va tirer, bras le long du corps ; ballon arrêté ou loin, il se détend, mains sur les hanches, ou sur les genoux s'il est vidé.
   attendre(out, v, i, d, dt, w, saut) {
-    const A = this.gestes.attentes[i & 1], calme = (this.mort > 0.7 && d > 4 || d > 34) && this.wMarque <= 0;
+    const A = this.gestes.attentes[i & 1], calme = (this.mort > 0.7 && d > 4 || d > 34 || this.tireur) && this.wMarque <= 0;
     this.calme = saut ? (calme ? 1 : 0) : clamp(this.calme + (calme ? 1.4 : -3.5) * dt, 0, 1);
     if (this.calme > 0) {
-      const tour = Math.floor((this.temps + i * 2.3) / 7), h = Math.sin(tour * 91.7 + i * 17.3) * 9301, r = h - Math.floor(h), nom = r < 0.45 ? 'relax' : r < 0.85 || this.las < 0.35 ? 'hanches' : 'genoux';
+      const tour = Math.floor((this.temps + i * 2.3) / 7), h = Math.sin(tour * 91.7 + i * 17.3) * 9301, r = h - Math.floor(h), nom = r < 0.45 || this.tireur ? 'relax' : r < 0.85 || this.las < 0.35 ? 'hanches' : 'genoux';
       if (saut || !this.pause) { this.pause = this.pauseAvant = nom; this.wPause = 1; }
       else if (nom !== this.pause && this.wPause >= 1) { this.pauseAvant = this.pause; this.pause = nom; this.wPause = 0; }
       this.wPause = Math.min(1, this.wPause + dt * 1.7);
@@ -868,6 +869,7 @@ export class Humain {
     const etat = STATE_NAMES[stateOf(frame, k, i)];
     const t = frame[k + F.T], trap = frame[k + F.TRAP], prep = frame[k + F.PREP], prepT = frame[k + F.PREPT];
     const marque = i < 22 && i % 11 !== 0 && etat === 'loco' && frame[k + F.MARQUE] > 0.5;
+    this.tireur = i < 22 && i % 11 === 0 && frame[k + F.APPEL] < 0;      // gardien qui va frapper le ballon du pied
     const sens = this.demarche(v, marque, saut, dt);
     this.deplacement(v, dist * sens, dt, this.loco, i, loinBalle, saut);
     this.tourner(this.loco, v);
@@ -954,10 +956,13 @@ export class Humain {
     const eveil = (1 - clamp((d - 38) / 14, 0, 1)) * clamp((Math.abs(x) - 18) / 8, 0, 1);
     if (saut) this.eveil = eveil;
     else if (v > 0.6) this.eveil += clamp(eveil - this.eveil, -dt * 3, dt * 3);
-    const garde = gardien && debout && frame[k + F.SPEED] < 4 ? (1 - clamp((v - 1.2) / 2.3, 0, 1)) * this.eveil : marque ? 0.95 * (1 - clamp((v - 1.4) / 2, 0, 1)) : 0;
-    this.wGarde += clamp(garde - this.wGarde, -dt * 5, dt * 5);
+    // Ballon au pied (sortie de but, coup franc, passe en retrait), il va frapper : droit, bras le long du corps. Après la frappe, la garde revient doucement.
+    this.frappeur = this.tireur ? 1 : saut ? 0 : Math.max(0, this.frappeur - dt * 0.25);
+    const garde = this.tireur ? 0 : gardien && debout && frame[k + F.SPEED] < 4 ? (1 - clamp((v - 1.2) / 2.3, 0, 1)) * this.eveil : marque ? 0.95 * (1 - clamp((v - 1.4) / 2, 0, 1)) : 0;
+    const prend = dt * (this.frappeur > 0 ? 2.2 : 5);
+    this.wGarde += clamp(garde - this.wGarde, -dt * 5, prend);
     const bas = Math.min(garde, 1 - clamp((v - 0.4) / 1.8, 0, 1));
-    this.wAppui += clamp(bas - this.wAppui, -dt * 5, dt * 5);
+    this.wAppui += clamp(bas - this.wAppui, -dt * 5, prend);
     if (saut) { this.wGarde = garde; this.wAppui = bas; }
     if (this.wGarde > 0) {
       this.lire(this.gestes.garde, Math.abs((this.temps % 2.2) - 1.1), this.tmp);
