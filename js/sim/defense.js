@@ -89,7 +89,8 @@ export function toucherTacle(m, p, rater) {
     if (e < hd && len(q.x - p.x, q.z - p.z) < d + 0.05) { hd = e; homme = q; }
   }
   const dos = c ? p.actionX * Math.cos(c.facing) + p.actionZ * Math.sin(c.facing) : 0;      // 1 : dans le dos, -1 : de face
-  const doux = p.human >= 0 && c ? m.diff[c.team].vsHuman?.indulgence ?? 1 : 1, rep = p.tackleRep * doux, jete = p.elan * (m.time - p.vite < 0.5 ? Math.max(doux, 0.7) : doux);
+  // indulgence en Amateur pour un tacle lancé, sauf en marquage rapide : suivre de près doit coûter en précision.
+  const doux = p.human >= 0 && c ? m.diff[c.team].vsHuman?.indulgence ?? 1 : 1, rep = p.tackleRep * doux, jete = p.elan * (m.time - p.vite < 0.5 ? 1 : doux);
   let faute = homme ? 0.1 + 0.3 * clamp(dos, 0, 1) : c && d < 1.3 ? 0.025 : 0;
   faute += c ? 0.07 * rep + 0.05 * jete : 0;
   // Un partenaire fait plus de fautes qu'un joueur, sauf dans leur propre surface : un penalty ne se donne pas à la place d'un enfant.

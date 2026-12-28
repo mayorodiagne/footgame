@@ -1,5 +1,6 @@
 // Lois du jeu et déroulement : remises en jeu, hors-jeu, fautes, cartons, buts,
 // périodes, temps additionnel, prolongation et tirs au but.
+import { avancerElan, avecElan, lancerElan, poserElan, reglable, reglerElan, tenirElan } from './elan.js';
 import {
   DT, HALF_L, HALF_W, GOAL_HALF_W, GOAL_H, BOX_DEPTH, BOX_HALF_W, SPOT_DIST, CIRCLE_R,
   BALL_R, GRAVITY, ACT,
@@ -13,6 +14,7 @@ import { controlTouch, deflectTouch } from './possession.js';
 import { assignSeat, bestSwitch, chargeDuration, viserBut, retenirForce } from './control.js';
 import { fauteAtelier } from './entrainement.js';
 
+const DECIDE = 10.8;             // coup franc, sortie de but : il court au plus tard à ce moment, même si le joueur règle encore (s)
 export const GOAL_FLAGS = { OPENER: 1, EQUALIZER: 2, GOAHEAD: 4, LATE: 8, OWN: 16, BIGLEAD: 32, EXTEND: 64, REDUCE: 128 };
 const PERIOD_END = [0, 45, 90, 105, 120];
 const PERIOD_START = [0, 0, 45, 90, 105];
@@ -82,8 +84,9 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
   const sp = m.sp;
   const d = m.dir(team);
   flushCards(m);
+  for (let i = 0; i < 22; i++) m.players[i].interdit = false;
   sp.type = type; sp.team = team; sp.x = x; sp.z = z; sp.t = 0; sp.indirect = indirect; sp.shootout = shootout;
-  sp.aimX = d; sp.aimZ = 0; sp.aimH = 0; sp.keepX = 0; sp.keepZ = 0; sp.wall = 0;
+  sp.aimX = d; sp.aimZ = 0; sp.aimH = 0; sp.keepX = 0; sp.keepZ = 0; sp.wall = 0; sp.montre = -2;
   m.phase = 'setpiece';
   m.phaseT = 0;
   m.holder = -1; m.owner = -1; m.receiver = -1;
@@ -106,6 +109,7 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
   for (let t = 0; t < 2; t++) { m.ai[t].pressRequest = 0; m.ai[t].runCd = 1.5; }
 
   arrange(m);
+  poserElan(m);
 
   const taker = m.players[sp.taker];
   m.lastTouch = sp.taker;
@@ -113,7 +117,7 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
   let claimed = false;
   for (let i = 0; i < m.seats.length; i++) {
     const seat = m.seats[i];
-    seat.charge = ''; seat.buffer.type = ''; seat.gants = false;
+    seat.charge = seat.garde = ''; seat.buffer.type = ''; seat.gants = false;
     const cur = m.players[seat.pid];
     if (seat.team === team) {
       if (!claimed) { assignSeat(m, seat, sp.taker); claimed = true; }
@@ -130,8 +134,9 @@ export function setPiece(m, type, team, x, z, indirect = false, shootout = false
       if (n >= 0) assignSeat(m, seat, n);
     }
   }
-  sp.auto = taker.human >= 0 ? 6 : type === 'penalty' ? 1.8 : type === 'kickoff' ? 1.2 : type === 'throwin' ? 0.9 : 1.5;
-  if (type === 'penalty' && m.players[(1 - team) * 11].human >= 0) sp.auto = Math.max(sp.auto, 2.4);
+  sp.repos = 0;
+  sp.auto = taker.human >= 0 ? (avecElan(sp) ? 4.7 : 6) : type === 'penalty' ? 0.8 : type === 'kickoff' ? 1.2 : type === 'throwin' ? 0.9 : type === 'corner' ? 0.9 : 0.5;      // la course du tireur prend le reste
+  if (type === 'penalty' && m.players[(1 - team) * 11].human >= 0) sp.auto = Math.max(sp.auto, 1.4);
   m.emit(type === 'penalty' && shootout ? 'so_ready' : 'restart', team, sp.taker, -1, RESTART_CODE[type], x, z);
 }
 
@@ -347,11 +352,19 @@ const WALL_ORDER = [6, 7, 5, 8, 10, 9, 4, 1];
 
 function indirectDanger(sp) { return sp.indirect && false; }
 
+// Sortie de but : l'adversaire attend hors de la surface que le ballon soit joué.
+function horsSurface(p, d) {
+  const u = p.x * d + HALF_L, dx = BOX_DEPTH + 0.5 - u, dz = BOX_HALF_W + 0.5 - Math.abs(p.z);
+  if (dx <= 0 || dz <= 0) return;
+  if (dx < dz) { p.x += d * dx; if (p.vx * d < 0) p.vx = 0; } else { p.z += Math.sign(p.z) * dz; if (p.vz * p.z < 0) p.vz = 0; }
+}
+
 function keepDistance(m) {
   const sp = m.sp;
   for (let i = 0; i < 22; i++) {
     const p = m.players[i];
     if (p.sentOff || p.team === sp.team || p.role === 'GK') continue;
+    if (sp.type === 'goalkick') { horsSurface(p, m.dir(sp.team)); continue; }
     const dx = p.x - sp.x, dz = p.z - sp.z, dd = len(dx, dz);
     if (dd < CIRCLE_R - 0.05) {
       const gx = m.dir(sp.team) * HALF_L;
@@ -396,7 +409,15 @@ export function humanRestart(m, seat, input, pressPass, pressShoot, pressLob, re
     }
     return;
   }
-  if (moving) {
+  // Il court : l'ordre est donné, un appui de plus n'y change rien. Une touche encore tenue au contact servira à l'action suivante (control.js).
+  const neuf = pressPass ? 'pass' : pressShoot ? 'shoot' : pressLob ? 'lob' : '';
+  if (neuf) seat.garde = neuf; else if (seat.garde && !input[seat.garde]) seat.garde = '';
+  if (sp.course) return;
+  // Stick droit, ou Course tenue avec une direction : le tireur se déplace, sa cible ne change pas.
+  const elan = avecElan(sp), deplace = reglable(sp), droit = deplace && len(input.ex || 0, input.ez || 0) > 0.25, regle = deplace && (droit || (moving && input.sprint));
+  if (deplace) { if (droit) reglerElan(m.players[sp.taker], input.ex, input.ez); else if (regle) reglerElan(m.players[sp.taker], ix, iz); else m.players[sp.taker].mx = m.players[sp.taker].mz = 0; }
+  if (regle && !droit) ;
+  else if (moving) {
     if (sp.type === 'penalty') {
       sp.aimZ = ix * m.dir(sp.team);
       sp.aimH = -iz;
@@ -407,22 +428,27 @@ export function humanRestart(m, seat, input, pressPass, pressShoot, pressLob, re
   } else if (sp.type === 'penalty') { sp.aimZ = 0; sp.aimH = 0; }
   const p = m.players[sp.taker];
   if (sp.type !== 'penalty') p.facing = Math.atan2(sp.aimZ, sp.aimX);
+  // Il vise, se déplace ou appuie : le départ automatique attend.
+  if (elan && (moving || droit || seat.garde)) sp.repos = 0;
   if (sp.t < 0.45) return;
+  // Appuyé un peu trop tôt, et encore tenu : l'appui compte.
+  if (elan && !neuf && !seat.charge && seat.garde && sp.t < 0.45 + 1.5 * DT) { seat.charge = seat.garde; seat.chargeT = 0; }
   if (pressPass) { seat.charge = 'pass'; seat.chargeT = 0; }
   else if (pressShoot) { seat.charge = 'shoot'; seat.chargeT = 0; }
   else if (pressLob) { seat.charge = 'lob'; seat.chargeT = 0; }
   if (!seat.charge) return;
+  if (neuf) sp.montre = -2;
   seat.chargeT += DT;
   const done = (seat.charge === 'pass' && relPass) || (seat.charge === 'shoot' && relShoot) || (seat.charge === 'lob' && relLob);
   if (done || seat.chargeT > chargeDuration(seat.charge) + 0.5) {
     const kind = seat.charge;
     const power = clamp(seat.chargeT / chargeDuration(kind), 0.05, 1);
-    seat.charge = '';
+    seat.charge = seat.garde = '';      // cet appui a servi, même si le doigt reste posé
     retenirForce(seat, kind, power, true);
-    execute(m, kind, power);
+    frapper(m, kind, power, sp.montre);
   } else {
     const [dx, dz] = sens(sp), power = clamp(seat.chargeT / chargeDuration(seat.charge), 0.05, 1);
-    seat.cible = cibleRemise(m, p, seat.charge, dx, dz, power);
+    seat.cible = sp.montre = cibleRemise(m, p, seat.charge, dx, dz, power);
     if (seat.charge === 'shoot' && sp.type === 'freekick') seat.vise = viserBut(m, p, { x: sp.aimX, z: sp.aimZ });
   }
 }
@@ -459,7 +485,16 @@ function aiRestart(m) {
     // Frappe mal maîtrisée : à côté.
     if (rng.chance(0.03 + 0.03 * sig)) sp.aimZ = Math.sign(sp.aimZ || 1) * rng.range(1.22, 1.4);
   }
-  execute(m, kind, power);
+  frapper(m, kind, power);
+}
+
+// Coup franc, sortie de but : il prend son élan, et le ballon part au contact. Les autres remises partent tout de suite.
+// `montre` : le partenaire montré au joueur pendant l'appui ; c'est lui qui reçoit.
+function frapper(m, kind, power, montre = -2) {
+  const sp = m.sp;
+  if (!avecElan(sp)) { sp.choisi = montre; execute(m, kind, power); sp.choisi = -2; return; }
+  const [dx, dz] = sens(sp);
+  lancerElan(m, kind, power, montre > -2 ? montre : cibleRemise(m, m.players[sp.taker], kind, dx, dz, power));
 }
 
 // Direction d'une remise ; la touche part toujours vers l'intérieur du terrain.
@@ -524,7 +559,7 @@ export function execute(m, kind, power) {
     doLong(m, p, dx, dz, power);
     return;
   }
-  const t = cibleRemise(m, p, kind, dx, dz, power);
+  const t = sp.choisi > -2 ? sp.choisi : cibleRemise(m, p, kind, dx, dz, power);
   if (kind === 'pass') doPass(m, p, t, dx, dz, power, false);
   else {
     doLob(m, p, t, dx, dz, power, sp.type === 'freekick' && sp.x * d > 18);
@@ -562,7 +597,7 @@ function throwIn(m, p, target, dx, dz, power) {
   const T = 0.3 + D * 0.028;
   const vh = D / T * 1.04;
   b.kick(ax * vh, (0.25 - b.y + 0.5 * GRAVITY * T * T) / T, az * vh);
-  m.pass.active = true; m.pass.from = p.id; m.pass.team = p.team; m.pass.t = 0;
+  m.pass.active = true; m.pass.from = p.id; m.pass.team = p.team; m.pass.t = 0; m.pass.tete = false;
   m.stats[p.team].passes++;
   m.receiver = q ? q.id : -1;
   m.receiverT = q ? T + 1.2 : 0;
@@ -585,13 +620,13 @@ function freeKickShot(m, p, power) {
   markOffside(m, p);
   m.owner = -1;
   p.kickCd = 0.5;
-  m.setAction(p, ACT.SHOOT, 0.5, ax, az);
+  if (p.striking) { p.action = ACT.SHOOT; p.actionX = ax; p.actionZ = az; p.actionDur = p.actionT + 0.34; } else m.setAction(p, ACT.SHOOT, 0.5, ax, az);
   p.facing = Math.atan2(az, ax);
-  const speed = forceTir(power) + (p.attrs.power - 75) * 0.07;
+  const speed = (forceTir(power) + (p.attrs.power - 75) * 0.07) * (1 + 0.03 * sp.effet);
   const T = D / speed * (1 + 0.006 * D);
   const curl = -Math.sign(aim - b.z * 0.2) * d * 0.9;
   const dip = 7;
-  const sig = 0.022 * (1.9 - p.attrs.shot / 90) * (p.human >= 0 ? 0.9 : m.diff[p.team].shotErr) * (power > 0.8 ? 1.8 : 1);
+  const sig = 0.022 * (1.9 - p.attrs.shot / 90) * (p.human >= 0 ? 0.9 : m.diff[p.team].shotErr) * (power > 0.8 ? 1.8 : 1) * (1 + 0.12 * Math.abs(sp.effet));
   const off = -curl * 0.16 * 0.46 * T + m.rng.gauss() * sig;
   const c = Math.cos(off), s = Math.sin(off);
   const vh = D / T * (1 + 0.0055 * D);
@@ -652,7 +687,7 @@ function takePenalty(m, p, power) {
   if (!controlTouch(m, p)) return;
   m.owner = -1;
   p.kickCd = 0.6;
-  m.setAction(p, ACT.SHOOT, 0.5, ax, az);
+  if (p.striking) { p.action = ACT.SHOOT; p.actionX = ax; p.actionZ = az; p.actionDur = p.actionT + 0.34; } else m.setAction(p, ACT.SHOOT, 0.5, ax, az);
   p.facing = Math.atan2(az, ax);
   const sig = (human ? 0.012 : 0.016 * m.diff[p.team].shotErr) * (power > 0.8 ? 2.6 : 1) * (1.8 - p.attrs.shot / 100);
   const e = m.rng.gauss() * sig;
@@ -696,6 +731,7 @@ function takePenalty(m, p, power) {
     if (on) { m.stats[p.team].onTarget++; p.onTarget++; }
   }
   if (m.restart) m.restart.fresh = false;
+  p.interdit = true;      // une seule frappe : il ne retouche pas ce ballon (possession.js)
   m.emit('penaltyshot', p.team, p.id, -1, on ? 1 : 0);
 }
 
@@ -1036,7 +1072,7 @@ function nextKick(m) {
 function so_reset(m) {
   m.so.t = 0;
   m.so.resolved = false;
-  m.so.touched = false;
+  m.so.touched = false; m.so.contact = false; m.so.recul = 0;
 }
 
 function updateShootoutKick(m) {
@@ -1044,14 +1080,19 @@ function updateShootoutKick(m) {
   const b = m.ball;
   so.t += DT;
   let result = -1, saved = 0;
+  const d = m.dir(so.turn), k = m.keeperOf(1 - so.turn);
   if (m.lastTeam !== so.turn) so.touched = true;
+  if (so.touched || b.hitPost > 0) so.contact = true;
+  if (b.hitPost > 2.5 && m.time - m.lastPost > 0.6) { m.lastPost = m.time; m.emit('post', so.turn, m.sp.taker, -1, Math.round(b.hitPost)); }
+  so.recul = b.vx * d < -0.3 ? so.recul + DT : 0;
   if (b.goalSide !== 0) result = 1;
   else if (b.outKind !== 0) result = 0;
   else if (m.holder >= 0) { result = 0; saved = 1; }
-  else if (so.touched && so.t > 1.4) { result = 0; saved = 1; }
-  // Son tir revient du poteau : le tireur n'a pas le droit de le reprendre.
-  else if (so.t > 0.15 && m.owner >= 0 && m.players[m.owner].team === so.turn) result = 0;
-  else if (so.t > 3.2) result = 0;
+  // Il a touché le montant, la barre ou le gardien et repart vers le terrain, ou s'arrête : c'est raté, tout de suite. Tant qu'il va vers la ligne,
+  // le but peut encore compter ; le gardien couché derrière lui peut aussi le renvoyer dedans.
+  else if (so.contact && so.recul > 0.05 && (so.recul > 0.35 || k.sentOff || (k.x - b.x) * d > 0.6)) result = 0;
+  else if (so.t > 0.15 && (m.owner >= 0 || b.speed() < 0.4)) result = 0;
+  else if (so.t > 6) result = 0;
   if (result < 0) return;
   if (so.touched && result === 0) saved = 1;
   const team = so.turn;
@@ -1064,8 +1105,20 @@ function updateShootoutKick(m) {
   m.goalScorer = result ? m.sp.taker : (1 - team) * 11;
   m.goalX = m.dir(team) * HALF_L;
   m.emit(result ? 'so_goal' : 'so_miss', team, m.sp.taker, (1 - team) * 11, saved);
+  // Il a regardé son tir ; il réagit.
+  const tireur = m.players[m.sp.taker];
+  if (!tireur.sentOff) m.setAction(tireur, result ? ACT.CELEBRATE : ACT.DEJECT, result ? 1.6 : 2);
   m.phase = 'sowait';
   m.phaseT = 0;
+}
+
+// Pendant un tir au but, seuls le ballon et le gardien jouent : le tireur finit son élan et regarde, les autres attendent, et aucune touche ne compte.
+export function regarderTir(m) {
+  for (let i = 0; i < 22; i++) {
+    const p = m.players[i];
+    if (p.role === 'GK') continue;
+    p.interdit = true; p.plan = null; p.mx = 0; p.mz = 0; p.sprint = false;
+  }
 }
 
 export function shootoutWinner(so) {
@@ -1092,12 +1145,19 @@ export function updateRules(m) {
       const sp = m.sp;
       sp.t += DT;
       const p = m.players[sp.taker];
-      p.vx = 0; p.vz = 0;
+      if (sp.course) {
+        if (avancerElan(m)) { sp.course = 0; p.striking = true; execute(m, sp.geste, sp.force); p.striking = false; sp.choisi = -2; }
+        else keepDistance(m);
+        break;
+      }
+      if (avecElan(sp)) tenirElan(m); else { p.vx = 0; p.vz = 0; }
       if (sp.type === 'throwin') { p.x = sp.x; p.z = sp.z + Math.sign(sp.z) * 0.25; b.y = 2.05; }
       if (sp.type === 'throwin') reculTouche(m);
       else if (sp.type !== 'kickoff') keepDistance(m);
       if (m.period < 5 && sp.type !== 'penalty' && checkClock(m)) break;
-      if (sp.t >= sp.auto && !(p.human >= 0 && m.seats[p.human].charge)) aiRestart(m);
+      // Avec un élan, on compte depuis le dernier geste du joueur, et il part de toute façon au bout de DECIDE.
+      sp.repos += DT;
+      if (((avecElan(sp) && p.human >= 0 ? sp.repos : sp.t) >= sp.auto || (avecElan(sp) && sp.t >= DECIDE)) && !(p.human >= 0 && m.seats[p.human].charge)) aiRestart(m);
       break;
     }
     case 'dead':

@@ -30,10 +30,22 @@ export function dirigee(m, t) {
   return false;
 }
 // Joueur dirigé dont la manette est posée : son équipe joue comme s'il n'était pas là.
+// Un joueur qui ne donne pas de direction, ou qui commande un partenaire : le jeu peut courir pour lui.
+const auRepos = (s) => s.appel.pilote || len(s.prev.x, s.prev.z) < 0.12;
+/** La passe était pour lui, et il vient au ballon de lui-même : pendant une seconde et demie, sauf s'il l'a laissé filer d'un geste net (control.js). */
+export const vaRecevoir = (m, s, p) => m.receiver === p.id && m.owner < 0 && m.holder < 0 && m.time - s.recoit < 1.5 && !(s.ecarte && !auRepos(s));
+/** Le ballon lui arrive droit dessus (à moins de 60 cm, dans les deux secondes) et aucun adversaire ne peut l'avoir avant. */
+function arrive(m, p) {
+  const b = m.ball, v2 = b.vx * b.vx + b.vz * b.vz, x = p.x - b.x, z = p.z - b.z, t = (x * b.vx + z * b.vz) / Math.max(v2, 1e-6);
+  if (v2 < 9 || t < 0 || t > 2 || len(x - b.vx * t, z - b.vz * t) > 0.6) return false;
+  for (let i = (1 - p.team) * 11, n = i + 11; i < n; i++) if (!m.players[i].sentOff && m.timeToBall(m.players[i]) < t + 0.3) return false;
+  return true;
+}
+const HESITE = 0.25;            // avance qu'il faut pour prendre le ballon à celui qui y court déjà (s)
 const parti = (m, p) => p.human >= 0 && m.seats[p.human].inactif > ABSENT;
 
 export function createTeamAI() {
-  return { presser: -1, second: -1, chaser: -1, cover: -1, lastPresser: -1, pressRequest: 0, equipe: 0, tient: 0, tientVu: 0, duelT: -9, duelVu: -9, soin: false, aile: false, habitude: 0, serreVu: -9, runCd: 1, markUsed: new Uint8Array(22), oppDone: new Uint8Array(22) };
+  return { presser: -1, second: -1, chaser: -1, dispute: -1, cover: -1, lastPresser: -1, pressRequest: 0, equipe: 0, tient: 0, tientVu: 0, duelT: -9, duelVu: -9, soin: false, aile: false, habitude: 0, serreVu: -9, runCd: 1, markUsed: new Uint8Array(22), oppDone: new Uint8Array(22) };
 }
 
 // Une commande, n'importe laquelle : stick, bouton tenu ou bref, clavier, tactile ou manette. `manette` et `clavier` n'en sont pas, ils disent d'où elles viennent.
@@ -70,7 +82,8 @@ export function updateAI(m) {
       if (m.owner === p.id) driveCarrier(m, p);
       else steer(m, p);
     } else if (phase === 'setpiece') {
-      if (m.sp.taker === p.id) { p.mx = 0; p.mz = 0; }
+      // Pendant la course du gardien, chacun attend le ballon à sa place : le partenaire montré ne rentre pas dans sa propre surface.
+      if (m.sp.taker === p.id || (m.sp.course && m.sp.type === 'goalkick')) { p.mx = 0; p.mz = 0; }
       else holdSpot(m, p);
     } else if (phase === 'goal') {
       celebrate(m, p);
@@ -199,7 +212,8 @@ function planTeam(m, t) {
     p.ai.mark = -1;
     anchor(m, p, attack, ballU, ballV);
   }
-  team.presser = -1; team.second = -1; team.chaser = -1; team.cover = -1;
+  const avant = team.dispute;
+  team.presser = -1; team.second = -1; team.chaser = -1; team.cover = -1; team.dispute = -1;
 
   // Humain de l'équipe proche du ballon : l'IA ne se jette pas en plus.
   team.soin = m.diff[t].id === 2 || m.diff[t].id === 1 && dirigee(m, t);
@@ -215,7 +229,8 @@ function planTeam(m, t) {
   }
 
   const inFlight = m.pass.active && m.receiver >= 0;
-  if (loose || (inFlight && passTeam !== t) || (!owner && !inFlight)) {
+  const notreSix = m.phase === 'setpiece' && m.sp.type === 'goalkick' && m.sp.team === t;      // ballon posé pour notre gardien : personne n'y va
+  if (!notreSix && (loose || (inFlight && passTeam !== t) || (!owner && !inFlight))) {
     // Ballon libre ou passe adverse : un seul chasseur.
     let best = -1, bt = 99, ix = 0, iz = 0;
     for (let i = first + 1; i < last; i++) {
@@ -224,15 +239,27 @@ function planTeam(m, t) {
       const v = m.timeToBall(p);
       if (v < bt) { bt = v; best = i; ix = m.ipX; iz = m.ipZ; }
     }
-    let human = 99;
+    // Le joueur dirigé compte s'il va au ballon. Stick au repos, il y court de lui-même quand il est le mieux placé (control.js) ; parti ailleurs,
+    // un partenaire y va tout de suite à sa place.
+    // À une remise en jeu, le ballon est à son tireur : rien ne dépend du stick.
+    const aPersonne = m.phase === 'play' && (loose || !inFlight || (m.pass.tete && passTeam !== t));
+    let human = 99, seul = -1, st = 99;
     for (let i = 0; i < m.seats.length; i++) {
-      const p = m.players[m.seats[i].pid];
-      if (p.team === t && !parti(m, p)) human = Math.min(human, m.timeToBall(p));
+      const s = m.seats[i], p = m.players[s.pid];
+      if (p.team !== t || p.sentOff || p.interdit) continue;
+      const v = m.timeToBall(p), repos = auRepos(s), x = m.ipX - p.x, z = m.ipZ - p.z, sx = s.prev.x, sz = s.prev.z;
+      if (aPersonne && m.receiver === p.id && repos && arrive(m, p)) { human = Math.min(human, v); continue; }      // le ballon lui arrive dans les pieds : il l'attend
+      const recoit = vaRecevoir(m, s, p) && !parti(m, p);      // la passe était pour lui : il y va, stick tenu ou non (control.js)
+      if (aPersonne && p.role !== 'GK' && (repos || recoit) && !m.locked(p) && v < st && (loose || !inFlight || v < m.pass.t + 1.1)) { st = v; seul = p.id; }
+      if (parti(m, p) || (aPersonne && !repos && !recoit && len(x, z) > 1.5 && sx * x + sz * z < 0.35 * len(x, z) * len(sx, sz))) continue;
+      if (!aPersonne || !(repos || recoit)) human = Math.min(human, v);
     }
     // En passe adverse, on n'intercepte que si c'est jouable.
-    const worth = best >= 0 && (loose || !inFlight || bt < m.pass.t + 1.1);
-    if (worth && human > bt - 0.25 && !(m.keeperOf(t).gk.prend > 0)) {
-      team.chaser = best;
+    const worth = best >= 0 && (loose || !inFlight || bt < m.pass.t + 1.1), prend = m.keeperOf(t).gk.prend > 0;
+    // Un seul des deux y va ; celui qui court déjà continue, sauf si l'autre est nettement mieux placé.
+    if (seul >= 0 && !prend && st < human && st < bt + (avant === seul ? HESITE : 0) - (avant >= 0 && avant !== seul ? HESITE : 0)) team.dispute = seul;
+    else if (worth && human > bt - 0.25 && !prend) {
+      team.chaser = best; team.dispute = best;
       const p = m.players[best];
       p.ai.job = 'chase';
       p.ai.tx = ix; p.ai.tz = iz;

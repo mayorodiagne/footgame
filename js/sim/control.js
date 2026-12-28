@@ -22,12 +22,13 @@ export function createSeat(index, team, options = {}) {
     passes: PASSES.includes(options.passes) ? options.passes : 'assistee', gardien: GARDIENS.includes(options.gardien) ? options.gardien : 'aide',
     gants: false,                        // il dirige lui-même son gardien, ballon loin des mains (gants.js)
     prev: { pass: false, shoot: false, lob: false, skill: false, call: false, marque: false, x: 0, z: 0 },
+    garde: '',      // touche pressée avant ou pendant la course du tireur, et encore tenue
     charge: '', chargeT: 0, feinte: '', feinteT: 0, arme: 0,      // appui commencé, et Passe pressée par-dessus : ce sera peut-être une feinte
     chargeSprint: false, chargeSkill: false, chargeCall: false,
     buffer: { type: '', power: 0, t: 0, through: false, driven: false, call: false },
     inactif: 0,                          // temps depuis la dernière commande, quelle qu'elle soit (s)
     switchCd: 0, lastManual: -10, lastPid: -1, assist: false, assistX: 0, assistZ: 0,
-    lastX: 1, lastZ: 0, lentX: 0, lentZ: 0, initialised: false,
+    lastX: 1, lastZ: 0, lentX: 0, lentZ: 0, initialised: false, tenuX: 0, tenuZ: 0, ecarte: false, recoit: -9,
     geste: -1,                           // touche Geste tenue pour le gardien (s)
     marque: -1, choix: false, choixT: 0, // marquage tenu (s) ; appui bref encore possible : il changera de joueur
     repos: 0, cap: -1, capX: 1, capZ: 0,      // arrêt du porteur (s) ; celui qui a tourné le dos pour protéger, et où il regardait avant
@@ -80,7 +81,7 @@ export function bestSwitch(m, seat, excludeCurrent) {
   let best = -1, bestS = 1e9;
   for (let i = seat.team * 11 + 1; i < seat.team * 11 + 11; i++) {
     const p = m.players[i];
-    if (p.sentOff || i === other || (excludeCurrent && i === seat.pid)) continue;
+    if (p.sentOff || p.interdit || i === other || (excludeCurrent && i === seat.pid)) continue;
     let s = m.timeToBall(p) + len(p.x - b.x, p.z - b.z) * 0.012;
     if ((p.x - b.x) * d0 > 1) s += 0.4;    // dépassé par le ballon
     if (p.action === ACT.FALL || p.action === ACT.SLIDE) s += 2;
@@ -150,6 +151,8 @@ function autoSwitch(m, seat, input) {
   const other = otherSeatPid(m, seat);
   const me = m.players[seat.pid];
 
+  // Son penalty revient du poteau : il n'a pas le droit de le rejouer, la main passe au partenaire le plus proche.
+  if (me.interdit && m.period < 5 && m.lastTouch === me.id && m.ball.vx * m.dir(me.team) < 0) { const n = bestSwitch(m, seat, true); if (n >= 0) { assignSeat(m, seat, n); seat.switchCd = 1; } return; }
   if (me.sentOff) { const n = bestSwitch(m, seat, true); if (n >= 0) assignSeat(m, seat, n); return; }
 
   // Gardien en possession : le joueur prend la relance.
@@ -208,6 +211,13 @@ export function updateHumans(m) {
   for (let i = 0; i < m.seats.length; i++) updateSeat(m, m.seats[i], m.inputs[i]);
 }
 
+const PRENDRE = 0.95;            // ballon plus près que cela : le stick oriente la première touche (m)
+// Geste net du receveur : une nouvelle direction (plus de 50° de celle qu'il tenait en passant), qui ne va pas vers le ballon.
+function part(seat, ix, iz, bx, bz) {
+  const l = len(ix, iz) || 1, t = len(seat.tenuX, seat.tenuZ), b = len(bx, bz) || 1;
+  return (t < 0.2 || (ix * seat.tenuX + iz * seat.tenuZ) / (l * t) < 0.64) && (ix * bx + iz * bz) / (l * b) < 0.3;
+}
+
 // Touches du clavier ou du tactile quand une manette sert aussi : leur sens dépend du jeu, celui des boutons est déjà traduit.
 const AUCUNE = Object.freeze({ pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false });
 
@@ -228,8 +238,9 @@ function updateSeat(m, seat, input) {
     seat.lastX = x; seat.lastZ = z;
   }
 
-  const pressPass = input.pass && !prev.pass, pressShoot = input.shoot && !prev.shoot;
-  const pressLob = input.lob && !prev.lob, pressSkill = input.skill && !prev.skill;
+  const garde = m.phase === 'play' && input[seat.garde] ? seat.garde : ''; if (m.phase === 'play') seat.garde = '';
+  const pressPass = input.pass && (!prev.pass || garde === 'pass'), pressShoot = input.shoot && (!prev.shoot || garde === 'shoot');
+  const pressLob = input.lob && (!prev.lob || garde === 'lob'), pressSkill = input.skill && !prev.skill;
   prev.call = !!input.call;
   const relPass = !input.pass && prev.pass, relShoot = !input.shoot && prev.shoot, relLob = !input.lob && prev.lob;
   prev.pass = input.pass; prev.shoot = input.shoot; prev.lob = input.lob; prev.skill = input.skill;
@@ -243,7 +254,8 @@ function updateSeat(m, seat, input) {
     humanRestart(m, seat, input, pressPass, pressShoot, pressLob, relPass, relShoot, relLob);
     return;
   }
-  if (m.phase !== 'play') { seat.charge = seat.feinte = ''; seat.buffer.type = ''; return; }
+  // Aux tirs au but, le ballon parti, plus aucune commande ne compte : ni course, ni tacle, ni seconde frappe. Le gardien a choisi son côté.
+  if (m.phase !== 'play' || m.period === 5) { seat.charge = seat.feinte = ''; seat.buffer.type = ''; return; }
 
   // Possession : équipe du porteur, ou du passeur tant que la passe est en route.
   const attacking = m.holder >= 0 ? m.players[m.holder].team === seat.team
@@ -278,20 +290,40 @@ function updateSeat(m, seat, input) {
   const pilote = commander(m, seat, input, ix, iz, attacking);
   const dirige = moving && !pilote;
   let mx = pilote ? 0 : ix, mz = pilote ? 0 : iz;
-  const receiving = m.receiver === p.id && m.pass.active;
-  if (receiving) {
-    const b = m.ball;
-    const d = len(b.x - p.x, b.z - p.z);
+  // Il reçoit : il vient au ballon, stick tenu ou non ; un contrôle raté ou un ballon dévié, il va le chercher aussi. Le stick oriente
+  // sa première touche. Pour laisser filer ou partir dans l'espace : un geste net, Course avec une nouvelle direction.
+  if (m.receiver === p.id && m.pass.active) seat.recoit = m.time;
+  const receiving = m.receiver === p.id && m.owner < 0 && m.holder < 0 && m.time - seat.recoit < 1.5, presseCourse = input.sprint && !prev.sprint;
+  prev.sprint = !!input.sprint;
+  if (m.pass.active && m.pass.team === seat.team && m.pass.t < 2 * DT) { seat.tenuX = dirige ? ix : 0; seat.tenuZ = dirige ? iz : 0; seat.ecarte = false; }
+  let court = false;
+  if (!receiving) seat.ecarte = false;
+  else {
+    const b = m.ball, d = len(b.x - p.x, b.z - p.z);
+    if (dirige && presseCourse && part(seat, ix, iz, b.x - p.x, b.z - p.z)) seat.ecarte = true;
     m.timeToBall(p);
     let ax = m.ipX - p.x, az = m.ipZ - p.z;
-    if (m.pass.t < 0.1 || len(ax, az) < 0.35) { ax = b.x - p.x; az = b.z - p.z; }
+    if ((m.pass.active && m.pass.t < 0.1) || len(ax, az) < 0.35) { ax = b.x - p.x; az = b.z - p.z; }
     const al = len(ax, az) || 1;
-    if (!dirige) { if (al > 0.3) { mx = ax / al; mz = az / al; } }
-    else if (d > 2.2) { mx = (ax / al) * 0.85 + ix * 0.2; mz = (az / al) * 0.85 + iz * 0.2; }
-  } else if (m.owner === p.id) {
+    if (seat.ecarte && dirige) ;      // il l'a laissé filer ; stick lâché, il revient au ballon
+    else if (!dirige) { if (al > 0.3) { mx = ax / al; mz = az / al; } }
+    else if (d > PRENDRE) { mx = ax / al; mz = az / al; }
+    court = !(seat.ecarte && dirige) && al > 2.5 && !p.essouffle;
+  }
+  if (receiving) ;
+  else if (m.owner === p.id) {
     [mx, mz] = pilote ? rejoindre(m, p, ...proteger(m, seat, p)) : seProteger(m, seat, p, input, moving) && moving ? rejoindre(m, p, ...proteger(m, seat, p, ix, iz)) : rejoindre(m, p, ix, iz);
   } else if (pilote && !attacking) [mx, mz] = contenir(m, p);
   if (m.owner !== p.id) { seat.repos = 0; seat.cap = -1; }
+  // Ballon à personne, stick au repos : s'il est le mieux placé de l'équipe (ai.js), il court le disputer.
+  if (!receiving && !dirige && m.owner < 0 && m.holder < 0 && m.ai[p.team].dispute === p.id) {
+    const b = m.ball;
+    m.timeToBall(p);
+    let ax = m.ipX - p.x, az = m.ipZ - p.z;
+    if (len(ax, az) < 0.3) { ax = b.x - p.x; az = b.z - p.z; }
+    const al = len(ax, az) || 1;
+    mx = ax / al; mz = az / al; court = al > 2.5 && !p.essouffle;
+  }
   const marque = !attacking && !pilote && seat.marque >= 0 && !receiving ? suivreMarque(m, seat, p, input, dirige ? ix : 0, dirige ? iz : 0) : null;
   if (marque) { mx = marque.x; mz = marque.z; }
   if (m.holder === p.id && m.phase === 'play') {
@@ -301,7 +333,7 @@ function updateSeat(m, seat, input) {
     mx = p.mx; mz = p.mz;
   }
   p.mx = mx; p.mz = mz;
-  p.sprint = marque ? marque.sprint : pilote ? !attacking && len(mx, mz) > 0.95 : input.sprint && !input.proteger && (moving || receiving);
+  p.sprint = marque ? marque.sprint : pilote ? !attacking && len(mx, mz) > 0.95 : court || (input.sprint && !input.proteger && (moving || receiving));
   if (m.owner === p.id) tenirLeRythme(m, p);
 
   // --- Actions ---

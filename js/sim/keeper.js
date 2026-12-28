@@ -85,7 +85,7 @@ function updateKeeper(m, k, t) {
   if (m.keeperFrozen > 0) return;
   // Ballon au pied : le joueur dirige, sinon il relance seul.
   if (m.owner === k.id) { if (k.human < 0) jouerAuPied(m, k, t); return; }
-  if (k.human >= 0) return;
+  if (k.human >= 0 && m.period < 5) return;      // aux tirs au but, son plongeon fait, il se relève et reprend le ballon de lui-même
 
   // --- Passe en retrait : il va la chercher au pied, il ne plonge pas dessus.
   if (m.owner < 0 && m.pass.active && m.pass.team === t && m.pass.from !== k.id && (m.receiver === k.id || inOwnBox(m, t, b.x, b.z)) && -b.vx * d0 > 0.5) {
@@ -114,7 +114,7 @@ function updateKeeper(m, k, t) {
   }
   if (threat) {
     if (!gk.threat) {
-      gk.threat = true;
+      gk.threat = true; gk.vu = m.time;
       const soft = m.shot.by >= 0 && m.players[m.shot.by].human >= 0 ? diff.vsHuman : null;
       // Le gardien d'une équipe dirigée garde ses réflexes : c'est le joueur qui défend devant lui.
       const V = diff.vsHuman, face = V?.contreIA !== undefined && !m.seats.some((q) => q.team !== k.team);
@@ -126,11 +126,15 @@ function updateKeeper(m, k, t) {
       else if (lance(m, k)) gk.react += SURPRIS * clamp((13 - len(b.x - k.x, b.z - k.z)) / 6, 0, 1);
       gk.err = clamp(m.rng.gauss(), -2, 2) * (diff.keeperErr + (soft ? soft.keeperErr : 0));  // erreur de lecture (m) : il part d'abord où il croit voir le ballon, puis se reprend
       gk.lecture = Math.abs(gk.err) * LECTURE;
+      gk.manque = lerp(...MANQUE, (gk.react * 37) % 1);      // sans tirage de plus : les mêmes matchs se rejouent
+      gk.surpris = surprise(m, k, t, diff.keeperErr + (soft ? soft.keeperErr : 0)); gk.croit = passe.z; gk.pied = m.lastTouch;
     }
+    else if (!gk.surpris && m.lastTouch !== gk.pied && Math.abs(trajet(m, k, t).z - gk.croit) > DEVIE) gk.surpris = 'dévié';
     gk.react -= DT;
     if (m.time - gk.parti < 0.6 && len(b.x - k.x, b.z - k.z) > ARRET) freiner(k);      // le tir part pendant sa sortie : il plante ses appuis
     if (gk.react <= 0) { reactToShot(m, k, t); return; }
-    return;   // temps de réaction : le gardien reste sur ses appuis
+    essayer(m, k, t);
+    return;   // temps de réaction : le gardien reste sur ses appuis, et s'il part trop tard, il part quand même
   }
   gk.threat = false;
 
@@ -241,12 +245,13 @@ function reactToShot(m, k, t) {
   // Ballon piqué par-dessus lui : il court vers son but pour le reprendre avant la ligne.
   if (y > 2.62 && HALF_L - ku > 2.5 && revenir(m, k, t)) return;
   // Déjà passé : il se retourne et court après, il ne se jette pas là où le ballon n'est plus.
-  if (-m.ball.x * d0 > ku + 0.15) { if (!revenir(m, k, t)) { k.mx = -d0 * 0.6; k.mz = clamp((p.ligneZ - k.z) * 0.5, -0.6, 0.6); } return; }
+  if (-m.ball.x * d0 > ku + 0.15) { if (essayer(m, k, t)) return; if (!revenir(m, k, t)) { k.mx = -d0 * 0.6; k.mz = clamp((p.ligneZ - k.z) * 0.5, -0.6, 0.6); } return; }
   // Le joueur a pressé Geste vers le bon côté : lecture plus juste, plongeon plus franc.
   const aide = m.time - gk.appui < 0.6 && gk.cote !== 0 && gk.cote === Math.sign(p.z - k.z);
   // Mauvaise lecture : il s'engage d'abord vers l'endroit où il croit voir le ballon, puis reprend ses appuis.
   if (gk.lecture > 0) {
     gk.lecture -= aide ? 3 * DT : DT;
+    if (essayer(m, k, t)) return;
     const dz = p.z + gk.err - k.z;
     k.mx = 0; k.mz = Math.abs(dz) < 0.25 ? 0 : Math.sign(dz) * 0.6;
     return;
@@ -267,11 +272,84 @@ function reactToShot(m, k, t) {
   // Le plus court élan qui amène ses gants au ballon : il part à ce moment-là, pas avant.
   let elan = 0.2;
   while (elan < 0.5 && envergure(k, elan, v * 0.92) < adz) elan += 0.02;
-  if (tc > elan + 0.02) { k.mx = 0; k.mz = side * PAS_CHASSES; return; }
-  // Hors de portée : un pas, et il reste battu sur ses appuis. De peu, il tente sa chance, bras tendus.
-  if (adz > loin + FROLE) { k.mx = 0; k.mz = side * PAS_CHASSES; return; }
+  if (tc > elan + 0.02) { if (adz > envergure(k, tc, v) + CORPS + FROLE && essayer(m, k, t, true)) return; k.mx = 0; k.mz = side * PAS_CHASSES; return; }
+  // Hors de portée : il se détend quand même s'il peut l'approcher, sinon un pas. De peu, il tente sa chance, bras tendus.
+  if (adz > loin + FROLE) { if (essayer(m, k, t, true)) return; k.mx = 0; k.mz = side * PAS_CHASSES; return; }
   plonger(m, k, side, adz, tc, y, aide);
 }
+
+// Battu, mais il essaie : son temps de réaction ou sa lecture le font partir trop tard pour arrêter ce tir. Il se jette du bon côté,
+// près du ballon, et il lui manque un peu : le bras est trop court, ou la main trop molle. Ce qu'il arrête ne change pas.
+const MANQUE = [0.26, 0.42];     // du ballon au bout de ses gants, quand il passe (m) : jamais de contact
+const TARD = 0.32;               // il part au plus tôt ce temps avant le ballon (s)
+const VOIT = 0.06;               // et jamais avant d'avoir vu partir le tir (s)
+const APRES = 0.12;              // tir à bout portant : il tombe encore quand le ballon vient de passer (s)
+
+// Une fois sur cinq, le tir le surprend : il reste debout, un sursaut, un appui, et il suit le ballon des yeux. Jamais au hasard : le tir est
+// parti de près, un joueur le lui cachait, un pied l'a dévié, ou il partait de l'autre côté.
+const COURT = 0.22;              // le ballon est sur lui avant cette part de son temps de réaction
+const CACHE = 0.4;               // un joueur est à moins de cette distance de la ligne entre le ballon et ses yeux (m)
+const DEVIE = 0.7;               // le ballon passera à cette distance de là où il allait (m)
+const PIED = 1.2, VITE = 0.5;      // il se trompait de côté, plus que d'habitude, et le ballon arrive trop tôt pour se reprendre (s)
+const LANCE = 2.4;               // il courait de l'autre côté, à cette vitesse au moins (m/s)
+const SUR_LUI = 1.05;            // plus près, il fait toujours un geste (m)
+const SURSAUT = 0.22;            // un appui, puis plus rien (s)
+function surprise(m, k, t, erreur) {
+  const b = m.ball, p = trajet(m, k, t), dz = p.z - k.z, x = k.x - b.x, z = k.z - b.z, d2 = x * x + z * z || 1;
+  if (p.t < Math.max(COURT * k.gk.react, 0.1)) return 'de près';
+  if (p.t < VITE && (dz * k.gk.err < 0 && Math.abs(k.gk.err) > PIED * erreur || dz * k.vz < 0 && Math.abs(k.vz) > LANCE)) return 'contre-pied';
+  for (const q of m.players) {
+    if (q === k || q.sentOff || q.id === m.lastTouch) continue;
+    const f = ((q.x - b.x) * x + (q.z - b.z) * z) / d2;
+    if (f > 0.05 && f < 0.9 && len(q.x - b.x - x * f, q.z - b.z - z * f) < CACHE) return 'masqué';
+  }
+  return '';
+}
+
+// À quelle vitesse se jeter, `elan` secondes avant le ballon, pour que ses gants en passent à `manque` : même geste que dans keeperContact.
+function pousseBattu(k, elan, adz, y, manque) {
+  const e = Math.min(1, elan / DETENDU), dy = y - lerp(1, clamp(y, 0.2, 2.25), e), plat = Math.sqrt(Math.max(0.0025, manque * manque - 0.6 * dy * dy));
+  return (adz - plat - envergure(k, elan, 0)) / (Math.max(elan, 0.02) * 0.95);
+}
+
+// Le ballon va-t-il toucher son corps, même s'il ne fait rien ? Au plus près de son passage, en comptant l'élan qui le fait encore glisser.
+function surLui(m, k) {
+  const b = m.ball, T = Math.min(0.2, Math.abs(k.vz) / 24), x = b.x - k.x, z = b.z - k.z - (k.vz * T) / 2, v2 = b.vx * b.vx + b.vz * b.vz || 1, u = Math.max(0, -(x * b.vx + z * b.vz) / v2);
+  return len(x + b.vx * u, z + b.vz * u) < (b.speed() < 9.5 ? 0.95 : 0.54);
+}
+
+function essayer(m, k, t, battu = false) {
+  const gk = k.gk, d0 = m.dir(t), p = trajet(m, k, t), v = pousseMax(k, false), derriere = -m.ball.x * d0 + k.x * d0;
+  if (k.action !== ACT.NONE || Math.abs(p.ligneZ) > GOAL_HALF_W + 0.1 || p.ligneY > GOAL_H + 0.1) return false;      // à côté : il le laisse passer
+  if (derriere <= 0) gk.dz = p.z - k.z;
+  const dz = gk.dz, adz = Math.abs(dz), side = dz >= 0 ? 1 : -1, tc = derriere > 0 ? 0 : p.t;
+  if (derriere > APRES * Math.abs(m.ball.vx) || tc > TARD + 0.15 || m.time - gk.vu < (tc > 0 ? VOIT : 0.05)) return false;
+  // Sur lui : son corps fait barrage. Et s'il lui reste assez de temps, il plongera pour de bon.
+  if (p.y < 2.3 && surLui(m, k)) return false;
+  const reste = tc - Math.max(0, gk.react) - Math.max(0, gk.lecture);
+  if (!battu && reste > 0.02 && adz <= envergure(k, reste, v) + CORPS + FROLE * 0.5) return false;
+  if (adz < 0.9 && p.y >= 1.9) {
+    if (tc > 0.24) return false;
+    sauter(m, k, Math.max(0.06, tc), p.y, { x: k.x, z: k.z }); gk.battu = m.time;
+    return true;
+  }
+  if (envergure(k, TARD, v) + 0.9 < adz || (tc === 0 && adz > 1.4)) { k.mx = 0; k.mz = side * PAS_CHASSES; return true; }      // vraiment hors d'atteinte : un pas, et il le regarde passer
+  if (gk.surpris && adz >= SUR_LUI) {
+    if (m.time - gk.sursaut > 1) gk.sursaut = m.time;
+    k.mx = 0; k.mz = m.time - gk.sursaut < SURSAUT ? side * PAS_CHASSES : 0;
+    return true;
+  }
+  // Il part le plus tôt possible sans l'atteindre : en poussant fort s'il est loin, tout près au dernier moment.
+  let elan = TARD;
+  while (elan > 0.03 && pousseBattu(k, elan, adz, p.y, gk.manque) < 0.4) elan -= 0.02;
+  if (tc > elan) return false;
+  plonger(m, k, side, adz, tc, p.y); gk.battu = m.time;
+  k.vz = side * clamp(pousseBattu(k, tc, adz, p.y, gk.manque), 0.4, v);
+  return true;
+}
+
+// Le ballon file vers le but et ce gardien est battu : il plonge à côté, et ne le touche pas.
+const echappe = (m, k, t) => m.time - k.gk.battu < 0.8 && -m.ball.vx * m.dir(t) >= 3;
 
 // Contact du ballon avec un gardien : jamais de ballon qui passe à travers.
 export function keeperContact(m) {
@@ -304,7 +382,7 @@ export function keeperContact(m) {
         if (d < r && y < (saute ? Math.max(2.3, 2.04 + k.actionY) : lance(m, k) ? 1.75 : 2.35)) { hit = true; stretch = clamp(Math.abs(z - k.z) / 0.6, 0, 1); }
       }
     }
-    if (!hit) continue;
+    if (!hit || ((diving || saute) && echappe(m, k, t))) continue;
     const shot = m.shot.active && m.shot.team !== t;
     const bien = bonMoment(m, k), caught = m.rng.chance(chancePrise(m, k, speed, stretch, b.y, diving, shot, lance(m, k)) - (shot && !diving && !bien && speed > 17.5 ? BOUGE * clamp(Math.abs(k.vz) / 1.2, 0, 1) : 0));
     const wasHeld = speed < 5 && !shot;

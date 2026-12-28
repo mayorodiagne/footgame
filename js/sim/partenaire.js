@@ -18,7 +18,7 @@ export function creerAppel() {
   return { pid: -1, mode: '', x: 0, z: 0, force: 0, tenu: 0, dernier: -9, stick: false, pilote: false, capX: 1, capZ: 0, passe: -1, passeT: 0, promis: false, px: 0, pz: 0, avant: false };
 }
 
-export const libre = (p) => p.human < 0 && p.ai.ordre === '';
+export const libre = (p) => p.human < 0 && p.ai.ordre === '' && !p.interdit;
 
 // Le partenaire dans la direction (dx, dz) vue du joueur dirigé : à moins de 45°, le plus dans l'axe et le plus proche.
 export function choisirPartenaire(m, seat, dx, dz, sauf = -1) {

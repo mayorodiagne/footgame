@@ -394,6 +394,11 @@ export class PlayerRenderer {
         } else this.shadows.setMatrixAt(sh++, M.zero);
       }
     }
+    // Tacle : les têtes ne se touchent pas. Tous les corps sont à leur place, on peut les comparer.
+    if (this.humains) for (let i = 0; i < 22; i++) {
+      const h = this.humains[i]; if (!h.root.visible || !(h.tacleT > 0)) continue;
+      for (let j = i < 11 ? 11 : 0, fin = j + 11; j < fin; j++) if (this.humains[j].root.visible && Math.hypot(frame[i * STRIDE] - frame[j * STRIDE], frame[i * STRIDE + 1] - frame[j * STRIDE + 1]) < 1.6) h.degager(this.humains[j]);
+    }
     this.ballonVu = this.humains ? this.humains[0].ballonVu || this.humains[11].ballonVu : tenuSimple;
     this.gants.montrer(simple > 0);
     for (const key in p) p[key].instanceMatrix.needsUpdate = true;

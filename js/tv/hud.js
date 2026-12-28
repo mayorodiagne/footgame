@@ -190,10 +190,10 @@ export class Hud {
           // Au doigt, les boutons portent déjà le nom de l'action : on les cite sans le répéter.
           else if (touch && type === 'throwin') text += `<div>${who}Touche : <kbd>${L.pass}</kbd> (courte) · <kbd>${L.lob}</kbd> (longue)</div>`;
           else if (touch && type === 'corner') text += `<div>${who}Corner : <kbd>${L.pass}</kbd> (courte) · <kbd>${L.lob}</kbd> (maintenir = plus long)</div>`;
-          else if (touch) text += `<div>${who}Visez avec le stick, puis <kbd>${L.pass}</kbd>, <kbd>${L.lob}</kbd> ou <kbd>${L.shoot}</kbd></div>`;
+          else if (touch) text += `<div>${who}Visez avec le stick, puis <kbd>${L.pass}</kbd>, <kbd>${L.lob}</kbd> ou <kbd>${L.shoot}</kbd>${type === 'freekick' || type === 'goalkick' ? ` · <kbd>${L.sprint}</kbd> + stick : élan` : ''}</div>`;
           else if (type === 'throwin') text += `<div>${who}Touche : <kbd>${L.pass}</kbd> courte · <kbd>${L.lob}</kbd> longue</div>`;
           else if (type === 'corner') text += `<div>${who}Corner : <kbd>${L.pass}</kbd> courte · <kbd>${L.lob}</kbd> centre (maintenir = plus long)</div>`;
-          else text += `<div>${who}Viser avec la direction · <kbd>${L.pass}</kbd> passe · <kbd>${L.lob}</kbd> long · <kbd>${L.shoot}</kbd> frapper</div>`;
+          else text += `<div>${who}Viser avec la direction · <kbd>${L.pass}</kbd> passe · <kbd>${L.lob}</kbd> long · <kbd>${L.shoot}</kbd> frapper${type === 'freekick' || type === 'goalkick' ? ` · ${L.places ? '<kbd>Stick droit</kbd>' : `<kbd>${L.sprint}</kbd> + direction`} élan` : ''}</div>`;
         } else if (type === 'penalty' && m.players[seat.pid].role === 'GK') {
           text += `<div>${who}Gardien : maintenez une direction au moment de la frappe pour plonger</div>`;
         }

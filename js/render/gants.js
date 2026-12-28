@@ -8,6 +8,7 @@ const HAUT = 0.29, AVANT = 0.28;          // bras et avant-bras de la figurine (
 const BALLON = 0.16;                      // rayon du ballon tel qu'il est dessiné
 const TAILLE = 1.25;
 const CHUTE = 1.4;                        // des mains au pied, sur les trois images d'un dégagement éclair (m)
+const A_COTE = 0.44;                      // battu, ses mains s'arrêtent à cette distance du ballon (m)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), doux = (u) => u * u * (3 - 2 * u);
 
 // `sens` : +1, la paume regarde vers +z (main gauche) ; -1, main droite. Les doigts pendent vers -y, un peu refermés.
@@ -99,6 +100,7 @@ export class GantsSimples {
       S.set(0, 0.45, 0).applyMatrix4(torse); let pres = 9, quand = 0;
       for (let q = 0; q <= 8; q++) { const s = q * 0.03, X = b.x + vx * s, Y = Math.max(BALLON, b.y + vy * s - 4.9 * s * s), Z = b.z + vz * s, l = Math.hypot(X - S.x, Y - S.y, Z - S.z); if (l < pres) { pres = l; quand = s; p.set(X, Y, Z); } }
       if (frame[k + F.APPEL] > 0) w = clamp((1.15 * E - pres) / 0.25, 0, 1) * clamp(1 - (quand - 0.04) / 0.2, 0, 1);
+      if (frame[k + F.APPEL] < 1 && w > 0) { d.subVectors(S, p); d.x = 0; p.addScaledVector(d.normalize(), A_COTE * E); }      // battu : le ballon passe à côté
     }
 
     for (let c = 0; c < 2; c++) {

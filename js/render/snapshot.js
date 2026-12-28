@@ -7,7 +7,7 @@ export const F = { X: 0, Z: 1, FACING: 2, PHASE: 3, SPEED: 4, ACTION: 5, T: 6, D
 // PIED : secondes avant que le pied touche le ballon (conduite.js), ou temps écoulé depuis, en négatif.
 // FORME : réserve de course, de 0 (vidé) à 1.
 // MARQUE (à la place de SIDE, qui ne sert qu'aux gardiens) : 1 quand il marque le porteur, de face.
-// APPEL : partenaire commandé, temps depuis l'ordre (s), 0 sinon ; négatif quand on lui demande de venir. Pour un gardien : 1 s'il peut prendre le ballon à la main, -1 quand c'est lui qui va le frapper du pied.
+// APPEL : partenaire commandé, temps depuis l'ordre (s), 0 sinon ; négatif quand on lui demande de venir. Pour un gardien : 1 s'il peut prendre le ballon à la main, 0,5 s'il est battu et plonge à côté, -1 quand c'est lui qui va le frapper du pied.
 export const BALL_AT = N_ACTORS * STRIDE;
 export const FRAME_SIZE = BALL_AT + 7;
 
@@ -26,7 +26,7 @@ export function captureFrame(m, out, off = 0) {
     out[k + 14] = p.trapT;
     out[k + 15] = p.contact; out[k + 16] = p.prep; out[k + 17] = p.prepT;
     out[k + 18] = p.piedT > 0 ? p.piedT : -Math.min(1, p.piedAge); out[k + 19] = p.stamina;
-    out[k + 20] = i % 11 === 0 ? (vaFrapper(m, i) ? -1 : m.holder < 0 && m.owner < 0 && mainPermise(m, p) ? 1 : 0) : !p.ai.ordre ? 0 : (p.ai.ordre === 'vient' ? -1 : 1) * Math.max(0.01, p.ai.ordreT);
+    out[k + 20] = i % 11 === 0 ? (vaFrapper(m, i) ? -1 : m.holder < 0 && m.owner < 0 && mainPermise(m, p) ? (m.time - p.gk.battu < 1 ? 0.5 : 1) : 0) : !p.ai.ordre ? 0 : (p.ai.ordre === 'vient' ? -1 : 1) * Math.max(0.01, p.ai.ordreT);
   }
   const r = m.ref, k = off + 22 * STRIDE;
   out[k] = r.x; out[k + 1] = r.z; out[k + 2] = r.facing; out[k + 3] = r.phase;

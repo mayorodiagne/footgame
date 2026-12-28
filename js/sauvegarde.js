@@ -18,10 +18,13 @@ const borne = (v, a, b) => (v < a ? a : v > b ? b : v);
 function sort(m, team, arrete, reste) {
   const d = m.dir(team), k = m.keeperOf(1 - team), b = Object.assign(new Ball(), m.ball, { netHit: { ...m.ball.netHit } });
   const passe = arrete || b.x * d > k.x * d + 0.6;
+  let recul = 0;
   for (let t = 0; t < reste; t += DT) {
     b.step(DT);
     if (b.goalSide) return passe ? 'but' : '';
     if (b.outKind) return 'dehors';
+    // Tir au but qui a touché quelque chose et repart vers le terrain, ou s'arrête : il est raté (updateShootoutKick, dans rules.js).
+    if (m.period === 5) { recul = b.vx * d < -0.3 ? recul + DT : 0; if ((arrete || b.hitPost > 0 || recul > 0) && (recul > 0.35 || b.speed() < 0.4)) return 'rien'; }
   }
   return 'rien';
 }
@@ -53,7 +56,7 @@ function remise(m) {
 function seance(m) {
   const so = m.so, T = { score: [...so.score], results: so.results.map((r) => [...r]), taken: [...so.taken], turn: so.turn, first: so.first, faits: m.phase === 'sowait' };
   if (m.phase !== 'play') return T;
-  const t = so.turn, arrete = so.touched || m.lastTeam !== t || m.holder >= 0, s = m.holder >= 0 ? 'rien' : sort(m, t, arrete, (arrete ? 1.4 : 3.2) - so.t);
+  const t = so.turn, arrete = so.contact || m.lastTeam !== t || m.holder >= 0, s = m.holder >= 0 ? 'rien' : sort(m, t, arrete, 6 - so.t);
   if (s) { const but = s === 'but' ? 1 : 0; T.results[t].push(but); T.taken[t]++; T.score[t] += but; T.faits = true; }
   return T;
 }

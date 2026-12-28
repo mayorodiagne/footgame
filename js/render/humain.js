@@ -56,6 +56,8 @@ class Racine extends THREE.Group {
 // Geste capté pour chaque état du jeu ; les autres états passent par les poses calculées.
 const CAPTES = { pass: 'passe', shot: 'tir', lob: 'tir', volley: 'tir', tackle: 'tacle' };
 const TOUCHE_APRES = 0.09;         // après une touche de conduite, le pied accompagne puis revient dans la foulée (s)
+const TETES = 0.27;        // au tacle, deux têtes ne s'approchent pas plus (m, d'axe à axe)
+const A_COTE = 0.4;        // battu, ses mains s'arrêtent à cette distance du ballon, d'axe à centre (m)
 const RATTRAPE = 17;      // ballon capté : vitesse la plus grande vers les gants (m/s)
 const VOLTE = 17;                  // rotation du bassin au plus, pendant et après un tacle (rad/s)
 const ECART_BALLON = 0.19;         // un pied passe à côté du ballon, jamais au travers (m, d'axe à centre)
@@ -276,7 +278,7 @@ export class Humain {
     let bas = Math.atan2(1.6 - frame[BALL_AT + 1], Math.max(d, 1.2));
     const coup = (periode, longueur, d0 = 0) => (t + i * 1.73 + d0) % periode < longueur;
     if (!marque) {
-      if (d < (this.tireur ? 3 : 1.7) && i < 22) {
+      if (d < (this.tireur ? 9 : 1.7) && i < 22) {
         // Ballon au pied : un œil dessus, puis il lève la tête et cherche un partenaire, d'un côté puis de l'autre.
         // Le gardien qui va tirer regarde le ballon, puis sa cible, droit devant lui.
         const leve = coup(1.7, v > 6 ? 1.15 : 0.95), cote = coup(3.4, 1.7) ? 1 : -1;
@@ -633,6 +635,18 @@ export class Humain {
     dos.suivre(this.root.scale.x);
   }
 
+  // Au tacle, deux têtes ne se touchent pas : celui qui tacle écarte le buste, juste assez.
+  degager(autre) {
+    const E = this.root.scale.x, dos = this.bones[this.idx.Spine1], T = ou(this.bones[this.idx.Head]), A = ou(autre.bones[autre.idx.Head]), haut = T.y - A.y, plat = Math.hypot(T.x - A.x, T.z - A.z);
+    const voulu = Math.sqrt(Math.max(0, (TETES * E) ** 2 - haut * haut));
+    if (plat >= voulu || plat < 1e-3) return;
+    const pivot = ou(dos), but = v3(A.x + (T.x - A.x) * voulu / plat, T.y, A.z + (T.z - A.z) * voulu / plat);
+    const monde = q4().setFromUnitVectors(cv(T).sub(pivot).normalize(), but.sub(pivot).normalize()).multiply(tourne(dos));
+    dos.quaternion.copy(tourne(dos.parent).invert().multiply(monde));
+    dos.suivre(E);
+    this.root.finir(this.bones);
+  }
+
   // Les deux mains de part et d'autre du ballon. Hors de portée, elles se tendent vers lui.
   // `gauche` < 1 : la main gauche lâche le ballon, la droite le porte seule (relance).
   mains(ballon, poids, portee = 1.3, gauche = 1) {
@@ -648,6 +662,13 @@ export class Humain {
       const but = cv(ballon).addScaledVector(large, s ? -0.13 * gauche : 0.13).addScaledVector(cv(ballon).sub(S[s]).normalize(), -0.09);
       this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], main, ou(main).lerp(but, w));
     });
+  }
+
+  // Le point que visent les mains d'un gardien battu : devant le ballon, du côté de ses épaules, et plus haut si le ballon est au sol.
+  aCote(p) {
+    const E = this.root.scale.x, S = COTES.reduce((m, c) => m.add(ou(this.bones[this.idx[`${c} UpperArm`]])), v3()).multiplyScalar(0.5), d = S.sub(p); d.x = 0;
+    if (p.y < 0.5) d.y = Math.max(d.y, 0.5 * Math.abs(d.z));
+    return cv(p).addScaledVector(d.normalize(), A_COTE * E);
   }
 
   // Où et quand (s) le ballon arrivera à hauteur du gardien ; null s'il ne vient pas vers lui.
@@ -867,6 +888,7 @@ export class Humain {
     else this.cap = saut ? acteur.facing : this.cap + clamp(reste, -vite * dt, vite * dt) * Math.min(1, 0.35 + Math.abs(reste) * 2);
 
     const etat = STATE_NAMES[stateOf(frame, k, i)];
+    this.tacleT = etat === 'tackle' ? 0.4 : Math.max(0, (this.tacleT || 0) - dt);
     const t = frame[k + F.T], trap = frame[k + F.TRAP], prep = frame[k + F.PREP], prepT = frame[k + F.PREPT];
     const marque = i < 22 && i % 11 !== 0 && etat === 'loco' && frame[k + F.MARQUE] > 0.5;
     this.tireur = i < 22 && i % 11 === 0 && frame[k + F.APPEL] < 0;      // gardien qui va frapper le ballon du pied
@@ -959,7 +981,7 @@ export class Humain {
     // Ballon au pied (sortie de but, coup franc, passe en retrait), il va frapper : droit, bras le long du corps. Après la frappe, la garde revient doucement.
     this.frappeur = this.tireur ? 1 : saut ? 0 : Math.max(0, this.frappeur - dt * 0.25);
     const garde = this.tireur ? 0 : gardien && debout && frame[k + F.SPEED] < 4 ? (1 - clamp((v - 1.2) / 2.3, 0, 1)) * this.eveil : marque ? 0.95 * (1 - clamp((v - 1.4) / 2, 0, 1)) : 0;
-    const prend = dt * (this.frappeur > 0 ? 2.2 : 5);
+    const prend = dt * (this.frappeur > 0 ? 1.7 : 5);
     this.wGarde += clamp(garde - this.wGarde, -dt * 5, prend);
     const bas = Math.min(garde, 1 - clamp((v - 0.4) / 1.8, 0, 1));
     this.wAppui += clamp(bas - this.wAppui, -dt * 5, prend);
@@ -1134,14 +1156,20 @@ export class Humain {
 
     // ---- Les mains vont au ballon : plongeon, arrêt, ballon tenu, touche.
     if (gardien) {
+      // Battu, ou couché dans les pieds quand le ballon part sur le côté : il ne l'a pas.
+      const battu = frame[k + F.APPEL] < 1 || (etat === 'dive' && Math.abs(frame[k + F.AZ]) <= 0.5 && vient && Math.abs(vient.cote) > 0.6);
       const couche = etat === 'dive' && Math.abs(frame[k + F.AZ]) <= 0.5 && d < 2.2;
       const lancer = etat === 'relance' && frame[k + F.AY] < 2 ? clamp(t / (frame[k + F.CONTACT] || 0.2), 0, 1) : 0;
       const pied = etat === 'lob' && !tenu && t < (frame[k + F.CONTACT] || 0) && d < 0.95 && frame[BALL_AT + 1] > 0.9 && !frame[BALL_AT + 3] && !frame[BALL_AT + 4] && !frame[BALL_AT + 5] ? tombe(t, dt, frame[k + F.CONTACT]) : -1;
       const vu = this.ballonVu = this.porter(frame, tenu, dt, lancer, frame[k + F.AY], pied, Math.atan2(frame[k + F.AZ], frame[k + F.AX]));
       if (tenu) this.mains(vu, 1, lancer > 0 || etat !== 'hold' || this.prise.t < 0.3 ? 1.75 : 1.3, 1 - clamp((lancer - 0.2) / 0.25, 0, 1));
       else if (etat === 'relance' && frame[k + F.AY] === 2 && t < 0.3) this.mains(vu ? cv(vu) : v3(bx, Math.max(0.2, frame[BALL_AT + 1]), bz), 1 - clamp((t - 0.13) / 0.14, 0, 1), 1.75);      // il accompagne le ballon jusqu'au sol
-      else if (couche) this.mains(v3(bx, Math.max(0.12, frame[BALL_AT + 1]), bz), clamp(t / 0.09, 0, 1) * clamp((0.45 - t) / 0.1, 0, 1), 1.75);      // couché dans les pieds : les mains devant
-      else if (vient && (etat === 'dive' || etat === 'claim' || (g && g.etat === 'mains'))) this.mains(vient.p, clamp(1 - (vient.dans - 0.04) / 0.2, 0, 1), etat === 'dive' || etat === 'claim' ? 1.7 : 1.3);
+      else if (couche) this.mains(battu && vient ? this.aCote(vient.p) : v3(bx, Math.max(0.12, frame[BALL_AT + 1]), bz), clamp(t / 0.09, 0, 1) * clamp((0.45 - t) / 0.1, 0, 1), 1.75);      // couché dans les pieds : les mains devant
+      else if (vient && (etat === 'dive' || etat === 'claim' || (g && g.etat === 'mains'))) {
+        // Battu : il tend les bras vers le ballon, qui passe à côté de ses gants sans les toucher.
+        if (battu) this.mains(this.aCote(vient.p), clamp(1 - (vient.dans - 0.04) / 0.2, 0, 1), 1.7);
+        else this.mains(vient.p, clamp(1 - (vient.dans - 0.04) / 0.2, 0, 1), etat === 'dive' || etat === 'claim' ? 1.7 : 1.3);
+      }
       // Écart entre les mains et le ballon à l'instant de la prise.
       const milieu = COTES.reduce((m, c) => m.add(ou(this.bones[this.idx[`${c} Hand`]]).multiplyScalar(0.5)), v3());
       if (!tenu) this.pres = couche ? milieu.distanceTo(v3(bx, frame[BALL_AT + 1], bz)) : vient ? Math.min(vient.dans < 0.1 ? this.pres ?? 9 : 9, milieu.distanceTo(vient.p)) : 9;

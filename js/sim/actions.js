@@ -296,7 +296,7 @@ export function doPass(m, p, targetId, dx, dz, power, through, driven = false, a
 }
 
 function finishPass(m, p, q, tx, tz, flight, type, value) {
-  m.pass.active = true; m.pass.from = p.id; m.pass.team = p.team; m.pass.t = 0;
+  m.pass.active = true; m.pass.from = p.id; m.pass.team = p.team; m.pass.t = 0; m.pass.tete = type === 'headpass';
   m.stats[p.team].passes++;
   m.receiver = q ? q.id : -1;
   m.receiverT = q ? flight + 1.2 : 0;
@@ -626,7 +626,7 @@ export function aerialChance(m) {
   let best = null, bestD = 1.05;
   for (let i = 0; i < 22; i++) {
     const p = m.players[i];
-    if (p.sentOff || p.plan || p.kickCd > 0 || p.touchCd > 0 || p.role === 'GK') continue;
+    if (p.sentOff || p.interdit || p.plan || p.kickCd > 0 || p.touchCd > 0 || p.role === 'GK') continue;
     if (p.action === ACT.FALL || p.action === ACT.SLIDE || (p.human < 0 && m.keeperOf(p.team).gk.prend > 0)) continue;
     const dx = p.x + p.vx * lead - bx, dz = p.z + p.vz * lead - bz;
     if (dx > 1.2 || dx < -1.2 || dz > 1.2 || dz < -1.2) continue;

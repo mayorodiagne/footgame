@@ -13,7 +13,7 @@ import { updateHumans, createSeat } from './control.js';
 import { updateAI, createTeamAI } from './ai.js';
 import { updateKeepers } from './keeper.js';
 import { creerMains } from './sortie.js';
-import { updateRules, startKickoff, startShootout } from './rules.js';
+import { updateRules, startKickoff, startShootout, regarderTir } from './rules.js';
 import { ouvrirAtelier, suivreAtelier } from './entrainement.js';
 
 export const PRED_N = 36;      // échantillons de trajectoire (un tous les 0,1 s)
@@ -45,7 +45,7 @@ export class Match {
     const c = this.config;
     if (!Array.isArray(c.difficulty)) c.difficulty = [c.difficulty, c.difficulty];
     this.rng = new Rng(c.seed);
-    this.diff = [DIFFICULTY[c.difficulty[0]], DIFFICULTY[c.difficulty[1]]];
+    this.diff = [0, 1].map((t) => { const D = DIFFICULTY[c.difficulty[t]], seul = !c.atelier && c.humans.length === 1 && c.humans[0].team !== t, E = D.vsHuman.equipe; return seul ? { ...D, ...E, vsHuman: { ...D.vsHuman, ...E.duels } } : D; });
     this.ball = new Ball();
     this.ball.wet = c.weather === 'rain';
     this.predBall = new Ball();
@@ -111,7 +111,7 @@ export class Match {
       contact: 0, plan: null, striking: false, prep: 0, prepT: 0,
       feinteT: -9, feinteN: 0, piedT: 0, piedAge: 9, piedNature: '', pose: false,      // conduite : temps avant la prochaine touche, temps depuis la dernière
       touchCd: 0, kickCd: 0, tackleCd: 0, stun: 0, tackleLoad: 0, tackleRep: 0, elan: 0, marque: -9, vite: -9, essouffle: false, face: 0, faceT: -9, abri: 0, abriT: -9, abriFin: false, regard: -1, colle: 0, volte: -9, attendT: -9, evite: -1, attendVu: -9,
-      yellow: 0, sentOff: false, human: -1,
+      yellow: 0, sentOff: false, human: -1, interdit: false,
       goals: 0, assists: 0, shots: 0, onTarget: 0, passOk: 0, tackles: 0, saves: 0, fouls: 0,
       ai: {
         tx: 0, tz: 0, job: 'shape', mark: -1, decisionT: 0, runT: 0, runX: 0, runZ: 0, patience: 0, from: -1, since: 0, serre: 0, serreVu: -9, perce: -9, perceZ: 1,
@@ -179,6 +179,7 @@ export class Match {
     updateAI(this);
     updateKeepers(this);
     updateHumans(this);
+    if (this.period === 5 && this.phase === 'play') regarderTir(this);
     this.movePlayers();
     this.separatePlayers();
     this.moveReferee();

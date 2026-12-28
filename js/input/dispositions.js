@@ -79,6 +79,7 @@ export class Traducteur {
 
     // Stick droit : avec L1 ou R1 il dirige un partenaire ; seul, geste technique, ou choix du joueur en défense.
     const l = Math.hypot(s.rx, s.rz);
+    if (moment === 'arret' && l > 0.25) { out.ex = s.rx; out.ez = s.rz; }      // coup de pied arrêté : il déplace le tireur (elan.js)
     if (balle && (b.call || b.sprint)) {
       if (l > 0.25) { out.rx = s.rx; out.rz = s.rz; this.pris.call = this.pris.sprint = true; this.coup = true; }
     } else if (l > POUSSE && !this.coup) {

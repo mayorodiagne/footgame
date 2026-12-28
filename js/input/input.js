@@ -30,7 +30,7 @@ for (const set of KEYSETS) for (const k of Object.values(set)) GAME_KEYS.add(k);
 const REPOS = {
   x: 0, z: 0, pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false, rx: 0, rz: 0,
   manette: false, profondeur: false, appuye: false, special: false, contenir: false, jockey: false, proteger: false, presser: 0,
-  tacle: false, glisse: false, changer: false, appel: '', gx: 0, gz: 0, cx: 0, cz: 0,
+  tacle: false, glisse: false, changer: false, appel: '', gx: 0, gz: 0, cx: 0, cz: 0, ex: 0, ez: 0,
 };
 const LACHEES = { pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false };
 export const emptyState = () => ({ ...REPOS, clavier: { ...LACHEES } });

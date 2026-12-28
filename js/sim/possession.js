@@ -19,7 +19,7 @@ export function resetPossession(m) {
   m.receiver = -1;
   m.receiverT = 0;
   m.receiverX = 0; m.receiverZ = 0;
-  m.pass = { active: false, from: -1, team: 0, t: 0 };
+  m.pass = { active: false, from: -1, team: 0, t: 0, tete: false };      // tete : un ballon joué de la tête, chacun peut le disputer
   m.shot = { active: false, by: -1, team: 0, t: 0, onTarget: false, blocked: false };
   m.assistFrom = -1;
   m.offsideMask = m.offsideMask || new Uint8Array(22);
@@ -61,7 +61,14 @@ export function controlTouch(m, p) {
   m.possTeam = p.team;
   m.receiver = -1;
   if (m.restart) { m.restart.touched = true; if (p.id !== m.restart.taker) m.restart.other = true; }
+  permettre(m, p);
   return true;
+}
+
+// Penalty : le tireur ne rejoue pas son ballon tant que personne d'autre, gardien ou joueur, ne l'a touché. Aux tirs au but, il n'a droit qu'à une frappe.
+function permettre(m, p) {
+  if (p.interdit || m.period === 5) return;
+  for (let i = 0; i < 22; i++) m.players[i].interdit = false;
 }
 
 // Passe en retrait : le gardien qui la touche du pied, contrôle raté compris, ne peut plus la prendre à la main.
@@ -94,11 +101,12 @@ export function deflectTouch(m, p) {
   m.lastTeam = p.team;
   m.owner = -1;
   if (m.restart) { m.restart.touched = true; if (p.id !== m.restart.taker) m.restart.other = true; }
+  permettre(m, p);
   return true;
 }
 
 function canTouch(p) {
-  return !p.sentOff && p.action !== ACT.FALL && p.action !== ACT.SLIDE && p.action !== ACT.DIVE
+  return !p.sentOff && !p.interdit && p.action !== ACT.FALL && p.action !== ACT.SLIDE && p.action !== ACT.DIVE
     && p.action !== ACT.TACKLE && !p.plan && p.kickCd <= 0;
 }
 
