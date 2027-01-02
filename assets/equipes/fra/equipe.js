@@ -20,6 +20,16 @@ export default {
     ['Kylian', 'Mbappé', 10, 0x8a5a3b, 0x0d0b0a, 0, 1.79],
     ['Désiré', 'Doué', 20, 0x6b4128, 0x0d0b0a, 1, 1.81],
   ],
+  // Le banc : mêmes colonnes, puis la ligne (GK, DF, MF, FW). Liste des 26 du Mondial 2026 (Wikipédia, « 2026 FIFA World Cup squads ») ; Barcola et Cherki sont entrés ce jour-là.
+  banc: [
+    ['Brice', 'Samba', 1, 0x4a2c1d, 0x0d0b0a, 0, 1.87, 'GK'],
+    ['Ibrahima', 'Konaté', 15, 0x472919, 0x0d0b0a, 1, 1.94, 'DF'],
+    ['Lucas', 'Digne', 3, 0xe3b38d, 0x3a2414, 1, 1.78, 'DF'],
+    ['Rayan', 'Cherki', 24, 0xc68e68, 0x1b120c, 1, 1.77, 'MF'],
+    ['N\'Golo', 'Kanté', 13, 0x3f2417, 0x0d0b0a, 0, 1.68, 'MF'],
+    ['Bradley', 'Barcola', 12, 0x8a5a3b, 0x0d0b0a, 1, 1.82, 'FW'],
+    ['Marcus', 'Thuram', 9, 0x6b4128, 0x0d0b0a, 3, 1.92, 'FW'],
+  ],
   vedettes: [10, 7, 16],                                     // sur l'écran de choix ; la première donne son numéro au maillot
   kit: { shirt: 0x1c3fa8, shorts: 0xf4f6f8, socks: 0xd81e2c, trim: 0xf4f6f8, trim2: 0xd81e2c, trim3: 0xf4f6f8, number: '#ffffff' },
   gkKit: { shirt: 0x8e2de2, shorts: 0x2a0a4a, socks: 0x8e2de2, trim: 0xffffff, trim2: 0xffffff, trim3: 0xffffff, number: '#ffffff' },

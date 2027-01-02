@@ -2,7 +2,8 @@
 // qui vont au ballon, l'entourent et ne le lâchent plus jusqu'à la relance, debout, en l'air ou couché.
 import * as THREE from '../../vendor/three.module.js';
 import { ACT } from '../sim/constants.js';
-import { BALL_AT, F } from './snapshot.js';
+import { GESTE } from '../sim/parades.js';
+import { BALL_AT, F, GESTE_AT } from './snapshot.js';
 
 const HAUT = 0.29, AVANT = 0.28;          // bras et avant-bras de la figurine (m)
 const BALLON = 0.16;                      // rayon du ballon tel qu'il est dessiné
@@ -34,13 +35,14 @@ export class GantsSimples {
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.visible = false;
       group.add(im); return im;
     });
-    this.G = [0, 1].map(() => ({ prise: -1, de: new THREE.Vector3(), vu: new THREE.Vector3(), lache: 0, ecart: new THREE.Vector3(), tient: false, coude: [new THREE.Vector3(), new THREE.Vector3()], poignet: [new THREE.Vector3(), new THREE.Vector3()], ecarts: [9, 9] }));
+    this.manque = new THREE.Vector3();
+    this.G = [0, 1].map(() => ({ prise: -1, de: new THREE.Vector3(), vu: new THREE.Vector3(), lache: 0, ecart: new THREE.Vector3(), tient: false, elan: new THREE.Vector3(), coude: [new THREE.Vector3(), new THREE.Vector3()], poignet: [new THREE.Vector3(), new THREE.Vector3()], ecarts: [9, 9] }));
     const V = () => new THREE.Vector3();
     this.t = { S: V(), T: V(), P: V(), K: V(), d: V(), n: V(), x: V(), y: V(), z: V(), lat: V(), av: V(), b: V(), p: V(), f: V(), m: new THREE.Matrix4() };
     this.nul = new THREE.Matrix4().makeScale(0, 0, 0);
   }
 
-  cacher(n) { for (const im of this.mains) im.setMatrixAt(n, this.nul); this.G[n].prise = -1; this.G[n].tient = false; this.G[n].lache = 0; }
+  cacher(n) { for (const im of this.mains) im.setMatrixAt(n, this.nul); this.G[n].prise = -1; this.G[n].tient = false; this.G[n].lache = 0; this.G[n].elan.set(0, 0, 0); }
 
   /** Où sont le coude et le poignet dans la pose de la figurine : point de départ des bras. */
   noter(n, cote, avant, main) { this.G[n].coude[cote].setFromMatrixPosition(avant); this.G[n].poignet[cote].setFromMatrixPosition(main); }
@@ -97,18 +99,26 @@ export class GantsSimples {
     else if (pied >= 0) { w = 1 - clamp(pied / 0.4, 0, 1); p.copy(g.vu); }
     else if (etat === ACT.RELANCE && frame[k + F.AY] === 2) { w = 1 - clamp((t - 0.13) / 0.14, 0, 1); p.copy(g.vu); }
     else if (!arrete || b.y > 0.3) {
-      S.set(0, 0.45, 0).applyMatrix4(torse); let pres = 9, quand = 0;
-      for (let q = 0; q <= 8; q++) { const s = q * 0.03, X = b.x + vx * s, Y = Math.max(BALLON, b.y + vy * s - 4.9 * s * s), Z = b.z + vz * s, l = Math.hypot(X - S.x, Y - S.y, Z - S.z); if (l < pres) { pres = l; quand = s; p.set(X, Y, Z); } }
-      if (frame[k + F.APPEL] > 0) w = clamp((1.15 * E - pres) / 0.25, 0, 1) * clamp(1 - (quand - 0.04) / 0.2, 0, 1);
+      S.set(0, 0.45, 0).applyMatrix4(torse); let pres = 9, quand = 0;      // en plongeon, la main va au-devant du ballon : un point plus loin sur sa route ne compte que s'il est bien plus près
+      for (let q = 0; q <= 8; q++) { const s = q * 0.03, X = b.x + vx * s, Y = Math.max(BALLON, b.y + vy * s - 4.9 * s * s), Z = b.z + vz * s, l = Math.hypot(X - S.x, Y - S.y, Z - S.z); if (l < pres - (s > 0 && etat === ACT.DIVE && pres < 1.5 * E ? 0.25 : 0)) { pres = l; quand = s; p.set(X, Y, Z); } }
+      if (frame[k + F.APPEL] > 0) w = clamp(((etat === ACT.DIVE || etat === ACT.CLAIM ? 1.75 : 1.15) * E - pres) / 0.25, 0, 1) * clamp(1 - (quand - 0.04) / 0.2, 0, 1);
       if (frame[k + F.APPEL] < 1 && w > 0) { d.subVectors(S, p); d.x = 0; p.addScaledVector(d.normalize(), A_COTE * E); }      // battu : le ballon passe à côté
     }
 
+    // Une seule main, comme les vrais personnages (humain.js) : celle du bas au ras du sol, celle du dessus en lucarne. Du pied, aucune.
+    const geste = frame[GESTE_AT + n], versDroite = frame[k + F.SIDE] * Math.cos(frame[k + F.FACING]) >= 0 ? 1 : 0;
+    let seule = -1;
+    if (!tenu && etat === ACT.DIVE && (geste === GESTE.BAS || geste === GESTE.HAUT)) seule = geste === GESTE.BAS ? versDroite : 1 - versDroite;
+    else if (!tenu && etat === ACT.PARADE) seule = geste === GESTE.PIED || p.y < 0.55 ? 2 : versDroite;
+
+    let mains = 0; this.manque.set(0, 0, 0);
     for (let c = 0; c < 2; c++) {
-      const cote = c ? 1 : -1, droit = c ? 1 : 1 - clamp((lancer - 0.2) / 0.25, 0, 1), poids = w * droit;
+      const cote = c ? 1 : -1, droit = c ? 1 : 1 - clamp((lancer - 0.2) / 0.25, 0, 1), poids = seule < 0 || seule === c ? w * droit : 0;
       S.set(0, 0.5, cote * 0.235).applyMatrix4(torse);
-      T.copy(p).addScaledVector(lat, cote * BALLON * 0.95); d.subVectors(p, S).normalize(); T.addScaledVector(d, -0.07 * E);
-      P.copy(g.poignet[c]).lerp(T, poids);
+      T.copy(p); d.subVectors(p, S).normalize(); if (seule < 0) T.addScaledVector(lat, cote * BALLON * 0.95).addScaledVector(d, -0.07 * E); else T.addScaledVector(d, -BALLON - 0.05 * E);
+      P.copy(g.poignet[c]).lerp(T, poids); if (poids > 0.3) { mains++; this.manque.add(P); }
       d.subVectors(P, S); const a = HAUT * E, r = AVANT * E, l = clamp(d.length(), Math.abs(a - r) + 0.01, (a + r) * 0.999); d.normalize(); P.copy(S).addScaledVector(d, l);
+      if (poids > 0.3) this.manque.sub(P);
       // Le coude reste du côté où la pose le mettait ; à défaut, vers le bas et le dehors.
       K.subVectors(g.coude[c], S); K.addScaledVector(d, -K.dot(d));
       if (K.lengthSq() < 4e-4) { K.copy(lat).multiplyScalar(cote).addScaledVector(av, -0.3); K.addScaledVector(d, -K.dot(d)); }
@@ -125,6 +135,11 @@ export class GantsSimples {
       // Du milieu de la paume à la surface du ballon : mesuré par les tests.
       g.ecarts[c] = P.addScaledVector(f, 0.09 * E).distanceTo(g.vu) - BALLON;
     }
+    // Ce qui manque au bout des doigts : le corps s'allonge d'autant à l'image suivante, sans bond (players.js). Battu, il ne l'aura pas.
+    const va = !tenu && mains > 0 && frame[k + F.APPEL] > 0 && (etat === ACT.DIVE || etat === ACT.CLAIM || etat === ACT.PARADE);
+    if (va) this.manque.divideScalar(mains).add(g.elan); else this.manque.set(0, 0, 0);
+    const max = (etat === ACT.PARADE ? 0.35 : 0.75) * E; if (this.manque.length() > max) this.manque.setLength(max);
+    d.subVectors(this.manque, g.elan); const pas = (va ? 11 : 2.5) * dt; if (d.length() > pas) d.setLength(pas); g.elan.add(d);
     return g.tient || g.lache > 0 ? g.vu : null;
   }
 

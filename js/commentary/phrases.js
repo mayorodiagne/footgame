@@ -135,6 +135,7 @@ export const PHRASES = {
       '{j2} est parti dans la profondeur !',
       'Superbe appel {de_j2} !',
       '{j} voit tout avant tout le monde.',
+      'Quelle ouverture !',
     ],
     cons: [
       'Ce ballon, c\'est une caresse !',
@@ -154,6 +155,8 @@ export const PHRASES = {
       '{j} se joue {de_j2} !',
       'Et {j2} est resté sur place !',
       '{j} régale le public.',
+      'Quel geste !',
+      'Oh, le joli geste technique !',
     ],
     cons: [
       'Alors ça, c\'est du grand art !',
@@ -179,6 +182,8 @@ export const PHRASES = {
       '{j} met le pied.',
       'Ballon précieux récupéré par {j} pour {e}.',
       'Perte de balle, {j} en profite.',
+      'Ballon récupéré !',
+      'Le ballon change de camp.',
     ],
     cons: [
       'Ça, c\'est un tacle propre, monsieur !',
@@ -199,6 +204,12 @@ export const PHRASES = {
       '{j} déborde et centre !',
       'La balle flotte dans la surface !',
       '{j} dépose le ballon dans la boîte.',
+      'Le ballon arrive devant le but !',
+      'C\'est envoyé dans la surface !',
+      'Centre !',
+      'Il y a du monde à la réception !',
+      'Ballon dans la boîte !',
+      'Un centre tendu, attention !',
     ],
     cons: [
       'Il faut quelqu\'un à la retombée !',
@@ -223,6 +234,8 @@ export const PHRASES = {
       '{j} place sa tête !',
       '{j} cherche le cadre…',
       'Ça part du pied {de_j} !',
+      'La frappe !',
+      'Ça part !',
     ],
   },
   longshot: {
@@ -231,6 +244,7 @@ export const PHRASES = {
       '{j} ose, à distance respectable !',
       '{j} allume la mèche de loin…',
       'Frappe lointaine {de_j} !',
+      'De très loin !',
     ],
     cons: [
       'De là ? Il est optimiste, ce garçon.',
@@ -314,6 +328,16 @@ export const PHRASES = {
       '{g} repousse le danger.',
       '{g} maintient {e} dans le match !',
       '{j} bute sur {g}.',
+      'Du bout des gants !',
+      'D\'une seule main ! Quelle détente !',
+      'Une claquette magnifique !',
+      'De la jambe !',
+      'Un arrêt du pied, quel réflexe !',
+      'Comme un gardien de handball !',
+      'Il s\'est fait immense, il a tout fermé !',
+      'Des deux poings !',
+      'Le gardien repousse !',
+      'Le gardien a le ballon bien en main.',
     ],
     cons: [
       'Il a des mains comme des raquettes !',
@@ -325,6 +349,10 @@ export const PHRASES = {
       'Il fallait la mettre à ras de terre !',
       'Voilà un gardien qui a bien dormi.',
       'Chapeau le portier, vraiment.',
+      'Une seule main, et ça change tout.',
+      'Bras, jambes, il a tout mis. Du handball !',
+      'La jambe, c\'est la dernière assurance du gardien.',
+      'Quand on se fait grand comme ça, le but devient tout petit.',
     ],
   },
   goal: {
@@ -337,6 +365,8 @@ export const PHRASES = {
       'C\'est dedans ! {pj} pour {e} !',
       'Magistral {de_j} ! Le stade chavire !',
       'Et ça fait but ! {j}, à la {min} minute !',
+      'But ! Le ballon est au fond des filets !',
+      'Et c\'est au fond !',
     ],
   },
   goalOpener: {
@@ -346,6 +376,7 @@ export const PHRASES = {
       '{j} débloque le match ! Un à zéro !',
       '{E} frappe en premier, grâce à {j} !',
       'Le verrou saute ! {j} ouvre la marque !',
+      'Le verrou a sauté !',
     ],
   },
   goalEqualizer: {
@@ -499,6 +530,7 @@ export const PHRASES = {
       '{j} prend ses responsabilités.',
       'C\'est {j} qui va le frapper.',
       '{j} pose le ballon, {g} sur sa ligne.',
+      'Tout le stade retient son souffle.',
     ],
   },
   foul: {
@@ -535,6 +567,7 @@ export const PHRASES = {
       'Le jaune pour {j}, il devra se méfier.',
       '{j} dans le carnet de l\'arbitre.',
       'Avertissement pour {j}.',
+      'Carton jaune !',
     ],
     cons: [
       'Il le méritait, pas la peine de lever les bras.',
@@ -549,6 +582,7 @@ export const PHRASES = {
       'Rouge pour {j} ! {E} à dix !',
       'L\'arbitre sort le rouge, {j} doit quitter la pelouse !',
       'C\'est terminé pour {j} !',
+      'Carton rouge ! C\'est l\'expulsion !',
     ],
     cons: [
       'Quelle bêtise ! Il laisse ses copains dans la galère.',
@@ -571,6 +605,49 @@ export const PHRASES = {
       'Moi aussi j\'étais souvent hors-jeu. Par enthousiasme.',
       'La défense est remontée comme un seul homme.',
       'Trop gourmand, l\'attaquant.',
+    ],
+  },
+  // Un changement : {j} entre, {j2} sort. À plusieurs, on ne nomme personne : le bandeau le dit.
+  change: {
+    com: [
+      'Changement pour {e} : {j} remplace {j2}.',
+      '{j} entre en jeu.',
+      'Changement pour {e}.',
+      'Du sang neuf pour {e}.',
+      'Le quatrième arbitre lève son panneau.',
+    ],
+    cons: [
+      'Des jambes neuves, ça peut tout changer.',
+      'Il a tout donné, il peut sortir la tête haute.',
+      'Bonne idée, ça commençait à tirer la langue.',
+      'Celui qui entre a tout à prouver, j\'adore ça.',
+      'Moi, quand on me sortait, je boudais trois jours.',
+    ],
+  },
+  changes: {
+    com: [
+      'Plusieurs changements en même temps.',
+      'Du mouvement sur le banc de touche, plusieurs joueurs entrent.',
+      'Changements pour {e}.',
+      'On change plusieurs joueurs d\'un coup.',
+    ],
+    cons: [
+      'Une équipe toute neuve, ou presque !',
+      'Il faut maintenant que tout le monde se retrouve.',
+    ],
+  },
+  // Le match use les organismes : dit seulement quand plusieurs joueurs sont fatigués pour de bon.
+  fatigue: {
+    com: [
+      'On commence à sentir la fatigue sur la pelouse.',
+      'Les jambes deviennent lourdes.',
+      'Ce match laisse des traces dans les organismes.',
+    ],
+    cons: [
+      'Ça tire la langue, hein !',
+      'À cette heure-ci, moi, je cherchais déjà le banc des yeux.',
+      'C\'est là qu\'un remplaçant peut faire la différence.',
+      'Courir, courir… C\'est facile à dire depuis la tribune !',
     ],
   },
   restartAfterGoal: {
@@ -725,6 +802,7 @@ export const PHRASES = {
       '{j} prend le gardien à contre-pied !',
       'Imparable {de_j} !',
       '{j} assume, et ça rentre.',
+      'C\'est réussi !',
     ],
     cons: [
       'Quel sang-froid !',
@@ -738,6 +816,7 @@ export const PHRASES = {
       'Manqué par {j} !',
       '{j} ne marque pas, quel coup de théâtre !',
       'Le stade explose, {j} a manqué son tir !',
+      'C\'est manqué !',
     ],
     cons: [
       'Oh, le pauvre garçon.',
@@ -751,6 +830,7 @@ export const PHRASES = {
       '{g} stoppe le tir {de_j} !',
       '{g} est un héros ! {j} est stoppé.',
       'La parade {de_g} !',
+      'Le gardien l\'arrête !',
     ],
     cons: [
       'Quel gardien, mais quel gardien !',
@@ -860,6 +940,22 @@ export const NEEDS = {
   'Réflexe superbe {de_g} !': 'reflex',
   '{g} maintient {e} dans le match !': 'keepsAlive',
   'Il est allé la chercher très loin !': 'diving',
+  'Du bout des gants !': 'oneHand',
+  'D\'une seule main ! Quelle détente !': 'oneHand',
+  'Une claquette magnifique !': 'topHand',
+  'De la jambe !': 'leg',
+  'Un arrêt du pied, quel réflexe !': 'leg',
+  'Comme un gardien de handball !': 'handball',
+  'Il s\'est fait immense, il a tout fermé !': 'block',
+  'Des deux poings !': 'fists',
+  'Le gardien repousse !': 'parried',
+  'Le gardien a le ballon bien en main.': 'holds',
+  'Une seule main, et ça change tout.': 'oneHand',
+  'Bras, jambes, il a tout mis. Du handball !': 'handball',
+  'La jambe, c\'est la dernière assurance du gardien.': 'leg',
+  'Quand on se fait grand comme ça, le but devient tout petit.': 'block',
+  'Il a des mains comme des raquettes !': 'hands',
+  'La frappe !': 'foot',
   'Frappe trop molle, le gardien lui dit merci.': 'soft',
   'Il fallait la mettre à ras de terre !': 'high',
   '{j2}.': 'onBall',
@@ -943,3 +1039,20 @@ export const NEEDS = {
   'Rudy, vous êtes bien silencieux…': 'consQuiet',
   '{j} prend le gardien à contre-pied !': 'wrongWay',
 };
+
+// Le nom du joueur n'a pas encore de son : ces phrases-là prennent sa place. Elles ne servent jamais quand on peut le nommer.
+export const SECOURS = new Set([
+  'Quelle ouverture !',
+  'De très loin !',
+  'But ! Le ballon est au fond des filets !',
+  'Et c\'est au fond !',
+  'Le verrou a sauté !',
+  'Carton jaune !',
+  'Carton rouge ! C\'est l\'expulsion !',
+  'Tout le stade retient son souffle.',
+  'C\'est réussi !',
+  'C\'est manqué !',
+  'Le gardien l\'arrête !',
+]);
+// Ce que le gardien vient de faire : la première fois, c'est cela qu'on dit.
+export const GESTES = new Set(['oneHand', 'topHand', 'leg', 'handball', 'block', 'fists']);

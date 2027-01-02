@@ -30,7 +30,7 @@ for (const set of KEYSETS) for (const k of Object.values(set)) GAME_KEYS.add(k);
 const REPOS = {
   x: 0, z: 0, pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false, rx: 0, rz: 0,
   manette: false, profondeur: false, appuye: false, special: false, contenir: false, jockey: false, proteger: false, presser: 0,
-  tacle: false, glisse: false, changer: false, appel: '', gx: 0, gz: 0, cx: 0, cz: 0, ex: 0, ez: 0,
+  tacle: false, glisse: false, changer: false, appel: '', gx: 0, gz: 0, cx: 0, cz: 0, ex: 0, ez: 0, remplacer: false, ok: false,      // répondre à un changement proposé : L1, ou OK sur une télécommande
 };
 const LACHEES = { pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false };
 export const emptyState = () => ({ ...REPOS, clavier: { ...LACHEES } });
@@ -77,6 +77,7 @@ export class InputManager {
     this.etats = new Map();        // index de la manette → ce qu'elle dit, fronts, touches à relâcher
     this.reglages = { mort: 0.22, vibre: 'normal', disposition: 'fc', profils: {} };
     this.contexte = () => 'attaque';      // moment du jeu pour ce joueur (main.js)
+    this.telecommande = false;     // on joue avec la télécommande de la télé
     this.dernier = 'kb1';          // dernière commande utilisée : l'aide montre ses touches
     this.touch = { x: 0, z: 0, pass: false, shoot: false, lob: false, skill: false, call: false, sprint: false, memoire: new Memoire() };
     this.onKey = null;             // (code, event) pour les menus
@@ -105,6 +106,8 @@ export class InputManager {
       this.memoire.presser(code);
       const k = KEYSETS.findIndex((set) => Object.values(set).includes(code));
       if (k >= 0) this.dernier = k ? 'kb2' : 'kb1';
+      // La touche OK d'une télécommande, que tele.js traduit en KeyK (un vrai clavier écrit « k »).
+      if (code === 'KeyK') this.telecommande = e.key === code;
     }
     if (this.onKey) this.onKey(code, e);
   }
@@ -202,6 +205,12 @@ export class InputManager {
   }
 
   // Touches d'un joueur, telles qu'elles sont gravées. 'all' : la commande qu'il vient d'utiliser.
+  /** Ce qu'il faut tenir pour accepter un changement ; `tire` : ce joueur a le ballon à jouer. '' : rien, avec cette commande-là. */
+  toucheChangement(src, tire) {
+    if (this.telecommande && (src === 'kb2' || (src === 'all' && this.dernier === 'kb2'))) return tire ? '' : 'OK';
+    return this.libelles(src).call;
+  }
+
   libelles(src) {
     if (src === 'all') src = this.dernier;
     if (src === 'tactile') return TOUCH_LABELS;
@@ -232,6 +241,7 @@ export class InputManager {
     if (this.key(set.down)) c.z += 1;
     for (const a of ACTIONS) if (this.key(set[a])) out[a] = out.clavier[a] = true;
     if (this.down.has(set.sprint)) out.sprint = out.clavier.sprint = true;
+    if (this.telecommande && set.pass === 'KeyK' && this.down.has('KeyK')) out.ok = true;
   }
 
   addPad(out, pad, siege) {

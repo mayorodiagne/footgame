@@ -74,6 +74,7 @@ export class Traducteur {
       if (front('call')) out.changer = true;
       if (b.sprint) out.presser = dispo === 'efootball' ? 2 : 1;      // toute l'équipe, ou un partenaire
     }
+    if (b.call) out.remplacer = true;      // ballon arrêté, L1 ne sert à rien d'autre : tenu, il dit oui à un changement proposé (sim/banc.js)
     if (b.sprint2) out.sprint = true;
     if (b.l2) { if (defense) out.jockey = true; else if (moment === 'attaque') out.proteger = true; }
 

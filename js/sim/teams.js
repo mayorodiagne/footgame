@@ -24,6 +24,11 @@ export const ROLE_LABELS = {
   DM: 'Milieu défensif', CM: 'Milieu', RW: 'Ailier droit', ST: 'Avant-centre', LW: 'Ailier gauche',
 };
 
+// Les lignes : un remplaçant est chez lui à tous les postes de la sienne.
+export const LIGNE = { GK: 'GK', RB: 'DF', CB: 'DF', LB: 'DF', DM: 'MF', CM: 'MF', RW: 'FW', ST: 'FW', LW: 'FW' };
+const PREMIER = { GK: 'GK', DF: 'CB', MF: 'CM', FW: 'ST' };           // hors de sa ligne, il garde les qualités de ce poste-là
+export const LIGNE_LABELS = { GK: 'Gardien', DF: 'Défenseur', MF: 'Milieu', FW: 'Attaquant' };
+
 //             pace tech pass shot power def head keep
 const BASE = {
   GK: [60, 60, 66, 40, 72, 50, 60, 82],
@@ -58,6 +63,16 @@ export const ARBITRES = [
   { image: 'corps_arb_jaune', kit: { shirt: 0xf7d400, shorts: 0x14151a, socks: 0x14151a, trim: 0x14151a, trim2: 0x14151a, trim3: 0x14151a } },
   { image: 'corps_arb_rouge', kit: { shirt: 0xd5202e, shorts: 0x14151a, socks: 0x14151a, trim: 0x14151a, trim2: 0x14151a, trim3: 0x14151a } },
 ];
+
+/** Les qualités d'un remplaçant à ce poste : le même total que le titulaire, avec sa propre torsion. */
+export function notesBanc(equipe, n, role) {
+  const p = equipe.banc[n], de = LIGNE[role] === p[7] ? role : PREMIER[p[7]], tw = equipe.dons?.[p[2]] ?? TWIST[1 + (n * 3) % 10], attrs = {};
+  ATTR_KEYS.forEach((k, i) => { attrs[k] = BASE[de][i] + equipe.style[i] + tw[i]; });
+  return attrs;
+}
+
+/** Le banc : même forme que les titulaires ; `ligne` au lieu d'un poste. Les qualités dépendent du poste où il entre. */
+export const buildBanc = (equipe) => (equipe.banc ?? []).map((p) => ({ first: p[0], last: p[1], number: p[2], ligne: p[7], short: p[1], call: p[1], look: { skin: p[3], hair: p[4], hairStyle: p[5], height: p[6] } }));
 
 export function buildSquad(equipe) {
   return equipe.onze.map((p, slot) => {

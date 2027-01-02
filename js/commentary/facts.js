@@ -2,6 +2,7 @@
 // observe() note ce que le match montre à l'instant d'un événement ; facts() le traduit, au moment
 // où la réplique va commencer, en conditions comparées à NEEDS (phrases.js).
 import { ACT, HALF_L, GOAL_H, GOAL_HALF_W, BOX_DEPTH, BOX_HALF_W } from '../sim/constants.js';
+import { GESTE } from '../sim/parades.js';
 
 const FORWARDS = ['RW', 'ST', 'LW'];
 const BACKS = ['RB', 'CB', 'LB'];
@@ -33,7 +34,7 @@ export function observe(m, e, shot) {
     s.farPost = m.receiverZ * p.z < 0 && Math.abs(m.receiverZ) > 3;
     s.fromByline = Math.abs(p.z) > 18;
   }
-  if (e.type === 'save' && p) s.diving = p.action === ACT.DIVE;
+  if (e.type === 'save' && p) { s.diving = p.action === ACT.DIVE; s.geste = e.value ? GESTE.MAINS : p.gk.geste; }
   if (e.type === 'so_goal') {
     const k = m.keeperOf(1 - e.team);
     s.wrongWay = k.action === ACT.DIVE && k.gk.diveSide * b.z < 0;
@@ -78,6 +79,13 @@ export function facts(category, ctx, m, times) {
       f.holds = m.holder === e.player;
       f.parried = e.value === 0;
       f.diving = s.diving;
+      f.oneHand = s.geste === GESTE.BAS || s.geste === GESTE.HAUT;
+      f.topHand = s.geste === GESTE.HAUT;
+      f.leg = s.geste === GESTE.PIED;
+      f.handball = s.geste === GESTE.HANDBALL;
+      f.block = s.geste === GESTE.BLOC;
+      f.fists = s.geste === GESTE.POINGS;
+      f.hands = !f.leg && !f.handball && !f.block;
       f.smothered = f.parried && s.diving;
       f.reflex = !!s.shot && s.shot.dist < 14;
       f.soft = e.value === 1 && s.speed < 14;

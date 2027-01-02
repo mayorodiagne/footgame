@@ -1,5 +1,5 @@
 // Cœur de la simulation : pas fixe de 1/60 s, aucun accès au DOM, au rendu ou au son.
-import { DT, HALF_L, HALF_W, PLAYER_R, ACT, TEAM_SIZE, SOUFFLE_REVENU } from './constants.js';
+import { DT, HALF_L, HALF_W, PLAYER_R, ACT, TEAM_SIZE, SOUFFLE_REVENU, strideLength } from './constants.js';
 import { Rng } from '../core/rng.js';
 import { clamp, angleDiff, len } from '../core/math.js';
 import { Ball } from './ball.js';
@@ -15,6 +15,10 @@ import { updateKeepers } from './keeper.js';
 import { creerMains } from './sortie.js';
 import { updateRules, startKickoff, startShootout, regarderTir } from './rules.js';
 import { ouvrirAtelier, suivreAtelier } from './entrainement.js';
+import { tirerFormes, EFFET } from './forme.js';
+import { formerBancs, CHANGEMENTS, fairEntrer } from './banc.js';
+
+export { strideLength };
 
 export const PRED_N = 36;      // échantillons de trajectoire (un tous les 0,1 s)
 export const PRED_DT = 0.1;
@@ -40,6 +44,8 @@ export class Match {
       humans: [],             // [{ team: 0|1, passes: 'assistee'|'moyenne'|'manuelle', gardien: 'auto'|'aide'|'manuel' }]
       shootoutOnly: false,
       atelier: '',            // terrain d'entraînement (entrainement.js)
+      fatigue: true,          // forme du jour et énergie (forme.js) ; jamais à l'entraînement ni pour une séance de tirs au but seule
+      changements: 'proposes',      // pour l'équipe d'un joueur : 'proposes', 'auto' ou 'menu' (banc.js) ; l'ordinateur change toujours seul
       ...config,
     };
     const c = this.config;
@@ -58,6 +64,11 @@ export class Match {
       const squad = buildSquad(this.equipes[t]);
       for (let s = 0; s < TEAM_SIZE; s++) this.players.push(this.createPlayer(t, s, squad[s]));
     }
+    this.fatigue = c.fatigue && !c.atelier && !c.shootoutOnly;
+    if (!CHANGEMENTS.includes(c.changements)) c.changements = 'proposes';
+    formerBancs(this);
+    if (this.fatigue) tirerFormes(this);
+    this.sortant = null;      // celui qui quitte le terrain, pendant la scène d'un changement
     this.ref = { x: -6, z: 8, vx: 0, vz: 0, facing: 0, phase: 0, signal: 0, signalT: 0, card: 0 };
     this.ai = [createTeamAI(), createTeamAI()];
     this.seats = c.humans.map((h, i) => createSeat(i, h.team, h));
@@ -66,7 +77,7 @@ export class Match {
 
     this.events = new Array(EVENT_RING);
     for (let i = 0; i < EVENT_RING; i++) {
-      this.events[i] = { seq: -1, step: 0, type: '', team: -1, player: -1, other: -1, value: 0, x: 0, z: 0, s0: 0, s1: 0, minute: 0, period: 1 };
+      this.events[i] = { seq: -1, step: 0, type: '', team: -1, player: -1, other: -1, qui: -1, qui2: -1, value: 0, x: 0, z: 0, s0: 0, s1: 0, minute: 0, period: 1 };
     }
     this.eventSeq = 0;
     this.eventLog = null;     // journal complet, seulement pour les tests
@@ -106,7 +117,7 @@ export class Match {
       first: data.first, last: data.last, short: data.short, call: data.call, number: data.number,
       attrs: data.attrs, look: data.look,
       x: 0, z: 0, y: 0, vx: 0, vz: 0, facing: team === 0 ? 0 : Math.PI,
-      mx: 0, mz: 0, sprint: false, stamina: 1, phase: 0,
+      mx: 0, mz: 0, sprint: false, stamina: 1, forme: 0, energie: 1, usure: 0, phase: 0,
       trapT: 0, action: ACT.NONE, actionT: 0, actionDur: 0, actionX: 0, actionZ: 0, actionY: 0, resolved: false,
       contact: 0, plan: null, striking: false, prep: 0, prepT: 0,
       feinteT: -9, feinteN: 0, piedT: 0, piedAge: 9, piedNature: '', pose: false,      // conduite : temps avant la prochaine touche, temps depuis la dernière
@@ -146,6 +157,7 @@ export class Match {
     const e = this.events[this.eventSeq % EVENT_RING];
     e.seq = this.eventSeq++;
     e.step = this.steps; e.type = type; e.team = team; e.player = player; e.other = other;
+    e.qui = player >= 0 ? this.players[player].qui : -1; e.qui2 = other >= 0 ? this.players[other].qui : -1;      // les personnes, pas les emplacements
     e.value = value; e.x = x; e.z = z; e.s0 = this.score[0]; e.s1 = this.score[1];
     e.minute = this.minute(); e.period = this.period;
     if (this.eventLog) this.eventLog.push({ ...e });
@@ -180,6 +192,7 @@ export class Match {
     updateKeepers(this);
     updateHumans(this);
     if (this.period === 5 && this.phase === 'play') regarderTir(this);
+    if (this.phase === 'change') fairEntrer(this);
     this.movePlayers();
     this.separatePlayers();
     this.moveReferee();
@@ -209,10 +222,11 @@ export class Match {
     q.netHit.seq = n;
   }
 
-  maxSpeed(p, sprint) {
+  // `frais` : sans compter la fatigue.
+  maxSpeed(p, sprint, frais = false) {
     const run = 6.1 + (p.attrs.pace - 75) * 0.018;
     if (!sprint) return run;
-    const top = 8.4 + (p.attrs.pace - 75) * 0.032;
+    const top = (8.4 + (p.attrs.pace - 75) * 0.032) * (frais ? 1 : 1 - EFFET.vitesse * p.usure);
     return run + (top - run) * clamp(p.stamina * 4, 0, 1);
   }
 
@@ -232,7 +246,7 @@ export class Match {
     const a = (1 + (p.attrs.tech - 75) * 0.004) * (p.role === 'GK' ? 1.4 : 1);
     const pilote = p.ai.ordre === 'pilote';
     if (p.human < 0 && !pilote) return a;
-    const run = this.maxSpeed(p, false), full = this.maxSpeed(p, true);
+    const run = this.maxSpeed(p, false), full = this.maxSpeed(p, true, true);      // fatigué, il répond aussi vite
     return a * (pilote ? 1.16 : 1) * (1 + HUMAN_SNAP * (1 - clamp((len(p.vx, p.vz) - run) / (full - run || 1), 0, 1)));
   }
 
@@ -260,7 +274,7 @@ export class Match {
 
   locked(p) {
     const a = p.action;
-    return a === ACT.SLIDE || a === ACT.FALL || a === ACT.DIVE || a === ACT.TACKLE;
+    return a === ACT.SLIDE || a === ACT.FALL || a === ACT.DIVE || a === ACT.TACKLE || a === ACT.PARADE;
   }
 
   movePlayers() {
@@ -274,7 +288,7 @@ export class Match {
         if (p.actionT >= p.actionDur && p.action !== ACT.HOLD) p.action = ACT.NONE;
       }
       const sp0 = len(p.vx, p.vz);
-      if (p.action === ACT.SLIDE || p.action === ACT.TACKLE || p.action === ACT.DIVE) {
+      if (p.action === ACT.SLIDE || p.action === ACT.TACKLE || p.action === ACT.DIVE || p.action === ACT.PARADE) {
         // Élan conservé puis freiné.
         const drag = p.action === ACT.DIVE ? (p.actionT > p.actionDur * 0.55 ? 6 : 0.6) : (p.action === ACT.SLIDE ? 2.2 : 4.5);
         const k = Math.max(0, 1 - drag * DT);
@@ -323,7 +337,7 @@ export class Match {
 
       if (p.sprint && sp > 6.2) p.stamina = Math.max(0, p.stamina - DT * (0.15 - (p.attrs.power - 75) * 0.001));
       else if (this.time - p.vite < 0.1 && !p.essouffle) p.stamina = Math.max(0, p.stamina - DT * 0.1);      // le marquage rapide essouffle, même sans courir vite
-      else p.stamina = Math.min(1, p.stamina + DT * (sp < 3 ? 0.13 : 0.07));
+      else p.stamina = Math.min(1, p.stamina + DT * (sp < 3 ? 0.13 : 0.07) * (1 - EFFET.souffle * p.usure));
       if (p.essouffle && p.stamina > SOUFFLE_REVENU) p.essouffle = false;      // qu'il marque encore ou non
       if (sp0 > 0 && sp < 0.05) { p.vx = 0; p.vz = 0; }
     }
@@ -414,9 +428,4 @@ export class Match {
   }
 
   formation(slot) { return FORMATION[slot]; }
-}
-
-// Longueur d'un cycle complet (deux pas) selon la vitesse ; partagée avec l'animation.
-export function strideLength(speed) {
-  return 1.1 + Math.min(speed, 8.5) * 0.36;
 }

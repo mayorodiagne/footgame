@@ -13,6 +13,9 @@ import {
 import { controlTouch, deflectTouch } from './possession.js';
 import { assignSeat, bestSwitch, chargeDuration, viserBut, retenirForce } from './control.js';
 import { fauteAtelier } from './entrainement.js';
+import { fatiguer, imprecis, souffler } from './forme.js';
+import { GESTE } from './parades.js';
+import { annuler, arretDuJeu, ecouterOffres, enAttente, faireChangements, fermerOffres, fermerScene, onLit, onRepond, ouvrirScene, rendreOffres, suivreScene } from './banc.js';
 
 const DECIDE = 10.8;             // coup franc, sortie de but : il court au plus tard à ce moment, même si le joueur règle encore (s)
 export const GOAL_FLAGS = { OPENER: 1, EQUALIZER: 2, GOAHEAD: 4, LATE: 8, OWN: 16, BIGLEAD: 32, EXTEND: 64, REDUCE: 128 };
@@ -42,7 +45,7 @@ export function startKickoff(m, team, initial = false) {
   setPiece(m, 'kickoff', team, 0, 0, false);
 }
 
-function toDead(m, type, team, x, z, delay = 0.9, indirect = false) {
+export function toDead(m, type, team, x, z, delay = 0.9, indirect = false) {
   const n = m.next;
   n.type = type; n.team = team; n.x = x; n.z = z; n.delay = delay; n.indirect = indirect;
   m.phase = 'dead';
@@ -60,6 +63,18 @@ function toDead(m, type, team, x, z, delay = 0.9, indirect = false) {
     if (p.action === ACT.HOLD) p.action = ACT.NONE;
     p.ai.tx = p.x + p.vx * 0.4; p.ai.tz = p.z + p.vz * 0.4;
   }
+  arretDuJeu(m, n);
+}
+
+// Le jeu va reprendre : les changements demandés d'abord, avec leur scène. Un penalty n'attend pas.
+function remettre(m, type, team, x, z, indirect = false) {
+  // Les cartons en attente d'abord : un second jaune annule le changement de celui qui le reçoit.
+  if (type !== 'penalty' && enAttente(m)) flushCards(m);
+  // En face, l'autre joueur est en train de dire oui : on lui laisse finir, la remise attend déjà (updateRules).
+  if (type === 'penalty' || !enAttente(m) || onRepond(m)) { setPiece(m, type, team, x, z, indirect); return; }
+  const n = m.next;
+  n.type = type; n.team = team; n.x = x; n.z = z; n.indirect = indirect;
+  rendreOffres(m); ouvrirScene(m);
 }
 
 function place(p, x, z, faceX, faceZ) {
@@ -626,7 +641,7 @@ function freeKickShot(m, p, power) {
   const T = D / speed * (1 + 0.006 * D);
   const curl = -Math.sign(aim - b.z * 0.2) * d * 0.9;
   const dip = 7;
-  const sig = 0.022 * (1.9 - p.attrs.shot / 90) * (p.human >= 0 ? 0.9 : m.diff[p.team].shotErr) * (power > 0.8 ? 1.8 : 1) * (1 + 0.12 * Math.abs(sp.effet));
+  const sig = 0.022 * (1.9 - p.attrs.shot / 90) * (p.human >= 0 ? 0.9 : m.diff[p.team].shotErr) * (power > 0.8 ? 1.8 : 1) * (1 + 0.12 * Math.abs(sp.effet)) * imprecis(p);
   const off = -curl * 0.16 * 0.46 * T + m.rng.gauss() * sig;
   const c = Math.cos(off), s = Math.sin(off);
   const vh = D / T * (1 + 0.0055 * D);
@@ -715,6 +730,7 @@ function takePenalty(m, p, power) {
       const elan = human && k.human >= 0 ? 3.1 : 2.7;
       k.vx = 0; k.vz = guess * (elan + (k.attrs.keep - 82) * 0.04);
       k.gk.diveSide = guess;
+      k.gk.geste = GESTE.MAINS;
       k.gk.diveY = k.human >= 0 ? (sp.keepZ < -0.3 ? 1.7 : 0.5) : (m.rng.chance(0.65) ? 0.55 : 1.6);
       k.facing = d > 0 ? Math.PI : 0;
     } else {
@@ -831,6 +847,7 @@ export function giveCard(m, p, card) {
 
 function sendOff(m, p, second) {
   p.sentOff = true;
+  annuler(m, p.team, p.slot);      // un exclu n'est pas remplacé
   m.stats[p.team].reds++;
   m.stoppage += 25;
   m.emit('red', p.team, p.id, -1, second);
@@ -914,7 +931,7 @@ function scoreGoal(m) {
     if (!counted || !m.shot.onTarget || m.shot.blocked) { m.stats[team].onTarget++; scorer.onTarget++; }
   }
   if (assist >= 0) m.players[assist].assists++;
-  m.scorers.push({ team, pid: scorer.id, minute: m.minute(), own });
+  m.scorers.push({ team, pid: scorer.id, qui: scorer.qui, minute: m.minute(), own });
   m.goalTeam = team;
   m.goalScorer = own ? team * 11 + 9 : scorer.id;
   m.goalX = side * HALF_L;
@@ -1015,6 +1032,9 @@ function startPeriod(m, period) {
   m.added = 0;
   m.stoppage = 0;
   for (let i = 0; i < 22; i++) { m.players[i].stamina = 1; m.players[i].essouffle = false; }
+  if (period === 2) souffler(m);
+  arretDuJeu(m, { type: 'kickoff', team: 0, x: 0, z: 0 });
+  faireChangements(m);                // à la pause, sans scène
   const team = period % 2 === 1 ? m.firstKickoff : 1 - m.firstKickoff;
   m.emit('period', team, -1, -1, period);
   setPiece(m, 'kickoff', team, 0, 0);
@@ -1135,8 +1155,13 @@ export function shootoutWinner(so) {
 export function updateRules(m) {
   const b = m.ball;
   if (m.phase === 'play' || m.phase === 'setpiece' || m.phase === 'dead') {
-    if (m.period < 5) m.clock += DT * m.clockRate;
+    if (m.period < 5) { m.clock += DT * m.clockRate; fatiguer(m, DT * m.clockRate); }
   }
+  // Ballon arrêté : on lit la réponse à une proposition. Un changement accepté passe avant la remise en jeu.
+  if (m.phase === 'dead' || m.phase === 'setpiece') {
+    ecouterOffres(m);
+    if (enAttente(m) && !onRepond(m) && m.phase === 'setpiece' && m.sp.type !== 'penalty' && !m.sp.course) { const { type, team, x, z, indirect } = m.sp; remettre(m, type, team, x, z, indirect); }
+  } else fermerOffres(m);
   if (m.wallT > 0) { m.wallT -= DT; if (m.phase === 'play') wallBlock(m); }
 
   switch (m.phase) {
@@ -1157,16 +1182,19 @@ export function updateRules(m) {
       if (m.period < 5 && sp.type !== 'penalty' && checkClock(m)) break;
       // Avec un élan, on compte depuis le dernier geste du joueur, et il part de toute façon au bout de DECIDE.
       sp.repos += DT;
-      if (((avecElan(sp) && p.human >= 0 ? sp.repos : sp.t) >= sp.auto || (avecElan(sp) && sp.t >= DECIDE)) && !(p.human >= 0 && m.seats[p.human].charge)) aiRestart(m);
+      if (((avecElan(sp) && p.human >= 0 ? sp.repos : sp.t) >= sp.auto || (avecElan(sp) && sp.t >= DECIDE)) && !(p.human >= 0 && m.seats[p.human].charge) && !(p.human < 0 && onLit(m))) aiRestart(m);
       break;
     }
     case 'dead':
       if (b.speed() > 0 && m.phaseT > 0.25) { const k = 1 - 2 * DT; b.vx *= k; b.vz *= k; }
       if (checkClock(m)) break;
-      if (m.phaseT >= m.next.delay) setPiece(m, m.next.type, m.next.team, m.next.x, m.next.z, m.next.indirect);
+      if (m.phaseT >= m.next.delay) remettre(m, m.next.type, m.next.team, m.next.x, m.next.z, m.next.indirect);
       break;
     case 'goal':
-      if (m.phaseT > GOAL_TIME || (m.phaseT > 1.2 && anyHumanPress(m))) setPiece(m, 'kickoff', 1 - m.goalTeam, 0, 0);
+      if (m.phaseT > GOAL_TIME || (m.phaseT > 1.2 && anyHumanPress(m))) { arretDuJeu(m, { type: 'kickoff', team: 1 - m.goalTeam, x: 0, z: 0 }); remettre(m, 'kickoff', 1 - m.goalTeam, 0, 0); }
+      break;
+    case 'change':
+      if (suivreScene(m, anyHumanPress(m))) { fermerScene(m); setPiece(m, m.next.type, m.next.team, m.next.x, m.next.z, m.next.indirect); }
       break;
     case 'halftime':
       if (m.phaseT > HALFTIME_TIME || (m.phaseT > 1.5 && anyHumanPress(m))) startPeriod(m, m.period + 1);

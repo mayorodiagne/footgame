@@ -8,6 +8,8 @@ import { chargePower } from '../sim/control.js';
 import { inCrossZone } from '../sim/actions.js';
 import { Jauge, motTir } from './jauge.js';
 import { GOAL_FLAGS } from '../sim/rules.js';
+import { TENIR, joueursDuMatch, personne } from '../sim/banc.js';
+import { barres } from '../sim/forme.js';
 import { KEY_LABELS, TOUCH_LABELS } from '../input/input.js';
 import { rappel, situation } from '../ui/touches.js';
 import { NOMS, consigne, resultat } from '../ui/entrainement.js';
@@ -27,6 +29,12 @@ const PERIOD_LABELS = ['', '1re MT', '2e MT', 'PROL. 1', 'PROL. 2', 'TIRS AU BUT
 const DEBUT = 22;               // aide « au début » : chaque situation est rappelée ce temps-là par match (s)
 
 const NOM = 60;      // demi-largeur d'un nom au-dessus d'un joueur (px)
+const FLECHES = { 1: ['↗', 'haut', 'en forme'], 0: ['→', 'egal', 'normal'], [-1]: ['↘', 'bas', 'pas dans son jour'] };
+/** La forme du jour : une flèche, sa couleur, et le mot pour qui lit l'écran à voix haute. */
+export const fleche = (f) => `<i class="forme ${FLECHES[f][1]}" title="${FLECHES[f][2]}">${FLECHES[f][0]}</i>`;
+/** L'énergie : trois, deux ou une barre, et sa couleur. */
+export const pile = (n) => `<i class="pile n${n}" title="énergie : ${n} sur 3"><u></u><u></u><u></u></i>`;
+const ENJEU = new Set(['play', 'halftime', 'goal', 'over']);      // pas de pile orange au-dessus des joueurs à ces moments-là
 
 export class Hud {
   constructor(root, equipes) {
@@ -44,6 +52,7 @@ export class Hud {
       <div id="subtitles" hidden></div>
       <div id="hint" hidden></div>
       <div id="aide"><div class="a1" hidden></div><div class="a2" hidden></div></div>
+      <div id="offres"><div class="o1" hidden></div><div class="o2" hidden></div></div>
       <div id="labels"></div>
       <canvas id="minimap" width="220" height="144"></canvas>
       <div id="overlay" hidden></div>`;
@@ -62,19 +71,21 @@ export class Hud {
     for (let i = 0; i < 2; i++) {
       const d = document.createElement('div');
       d.className = `tag p${i + 1}`;
-      d.innerHTML = '<span class="name"></span><span class="stamina"><i></i></span>';
+      d.innerHTML = `<span class="name"></span><span class="souffle"><span class="stamina"><i></i></span>${pile(3)}</span>`;
       d.hidden = true;
       this.el.labels.appendChild(d);
-      this.seatEls.push({ d, name: d.querySelector('.name'), stamina: d.querySelector('.stamina i'), jauge: new Jauge(d, i), pid: -1 });
+      this.seatEls.push({ d, name: d.querySelector('.name'), stamina: d.querySelector('.stamina i'), pile: d.querySelector('.pile'), barres: 3, jauge: new Jauge(d, i), qui: -1 });
     }
     this.carrier = document.createElement('div');
     this.carrier.className = 'tag carrier';
     this.el.labels.appendChild(this.carrier);
+    this.piles = [];
+    this.offres = ['.o1', '.o2'].map((c) => ({ el: root.querySelector(`#offres ${c}`), html: '', jauge: null }));
     this.cache = {};
     this.bannerT = 0;
     this.queue = [];
     this.screen = { x: 0, y: 0 };
-    this.seatDevices = [];
+    this.touches = () => KEY_LABELS[0].call;                        // idem : ce qu'il faut tenir pour accepter un changement
     this.equiper(equipes);
   }
 
@@ -94,7 +105,7 @@ export class Hud {
   }
 
   reset() {
-    this.cache = {};
+    this.cache = {}; this.entrees = null;
     this.bannerT = 0;
     this.queue.length = 0;
     this.el.banner.hidden = true;
@@ -108,7 +119,9 @@ export class Hud {
     this.el.replay.hidden = true;
     this.el.hint.hidden = true;
     for (const a of this.aides) { Object.assign(a, { quand: '', veut: '', depuis: 0, html: '', vu: {}, gene: false }); a.el.hidden = true; }
-    for (const s of this.seatEls) { s.d.hidden = true; s.pid = -1; }
+    for (const s of this.seatEls) { s.d.hidden = true; s.qui = -1; }
+    for (const d of this.piles) d.hidden = true;
+    for (const o of this.offres) { o.html = ''; o.el.hidden = true; }
     this.carrier.textContent = '';
     this.el.r0.textContent = ''; this.el.r1.textContent = '';
   }
@@ -139,20 +152,28 @@ export class Hud {
   }
 
   onEvent(m, e) {
-    const p = e.player >= 0 ? m.players[e.player] : null;
+    const p = e.qui >= 0 ? personne(m, e.qui) : null;
     const team = e.team >= 0 ? this.equipes[e.team] : null;
     const card = (color, title) => this.banner(
       `<span class="card ${color}"></span><div><b>${title}</b><span>${this.flags[p.team]} ${playerName(p)} · n° ${p.number}</span></div>`, 3.5, 'lower', 5);
     switch (e.type) {
       case 'goal': {
         const own = e.value & GOAL_FLAGS.OWN;
-        const other = e.other >= 0 ? `<small>Passe décisive : ${playerName(m.players[e.other])}</small>` : '';
+        const other = e.other >= 0 ? `<small>Passe décisive : ${playerName(personne(m, e.qui2))}</small>` : '';
         this.banner(`<div class="goalword">BUT !</div><div class="scorer">${this.flags[e.team]}<b>${playerName(p)}</b><span>n° ${p.number} · ${this.matchMinute(m, e)}${own ? ' · contre son camp' : ''}</span>${other}</div>`, 4.5, 'goal', 9);
         break;
       }
       case 'disallowed':
         this.banner(`<div><b>BUT REFUSÉ</b><span>${e.value === 0 ? 'Hors-jeu' : 'Remise en jeu directe'}</span></div>`, 3.5, 'lower', 8);
         break;
+      case 'offre': break;
+      // Un seul bandeau pour tous les changements du même arrêt : celui qui sort, celui qui entre.
+      case 'change': {
+        const L = this.entrees = this.entrees?.step === e.step ? this.entrees : { step: e.step, html: '' };
+        L.html += `<span>${this.flags[e.team]} <em class="sort">▼ ${personne(m, e.value).number} ${personne(m, e.value).short}</em> <em class="entre">▲ ${p.number} ${p.short}</em></span>`;
+        this.banner(`<div><b>Changement${L.html.split('▼').length > 2 ? 's' : ''}</b>${L.html}</div>`, 3.6, `lower changement${L.html.split('▼').length > 3 ? ' nombreux' : ''}`, 5);
+        break;
+      }
       case 'yellow': card('yellow', 'Carton jaune'); break;
       case 'red': card('red', e.value ? 'Second jaune : expulsion' : 'Carton rouge'); break;
       case 'offside': this.banner(`<div><b>HORS-JEU</b><span>${playerName(p)}</span></div>`, 2.2, 'lower', 3); break;
@@ -311,13 +332,15 @@ export class Hud {
       if (!renderer.project(frame[k], spotKick ? 2.12 : 2.95, frame[k + 1], this.screen) || p.sentOff) { s.d.hidden = true; continue; }
       s.d.hidden = false;
       tags.push({ d: s.d, x: this.screen.x, y: this.screen.y });
-      if (s.pid !== seat.pid) {
-        s.pid = seat.pid;
+      if (s.qui !== p.qui) {
+        s.qui = p.qui;
         s.name.textContent = `${m.seats.length > 1 ? `J${i + 1} · ` : ''}${p.short} ${p.number}`;
       }
       s.stamina.style.width = `${Math.round(p.stamina * 100)}%`;
       s.stamina.className = p.stamina < 0.25 ? 'low' : '';
-      Object.assign(tags[tags.length - 1], { w: s.name.textContent.length * 6.2 + 14, h: 35, creux: 0 });
+      const n = m.fatigue ? barres(p) : 0;
+      if (s.barres !== n) { s.barres = n; s.pile.className = `pile n${n}`; }
+      Object.assign(tags[tags.length - 1], { w: Math.max(s.name.textContent.length * 6.2 + 14, n ? 84 : 58), h: n ? 42 : 35, creux: 0 });
     }
     // Nom du porteur adverse ou partenaire non contrôlé.
     const o = m.owner >= 0 ? m.players[m.owner] : null;
@@ -328,13 +351,43 @@ export class Hud {
       tags.push({ d: this.carrier, x: this.screen.x, y: this.screen.y, w: o.short.length * 5.8, h: 20, creux: 0 });
     } else this.carrier.hidden = true;
     this.placerNoms(tags, dt);
+    this.fatigues(m, renderer, frame, spotKick || opts.replaying || opts.hideLabels);
+    this.proposer(m, opts.replaying);
     this.jauges(dt, m, renderer, frame, opts, tags);
 
-    this.el.minimap.hidden = !!opts.replaying || !!opts.hideLabels || spotKick;
+    this.el.minimap.hidden = !!opts.replaying || !!opts.hideLabels || spotKick || (m.phase === 'change' && !m.over);
     this.root.classList.toggle('sanscarte', this.el.minimap.hidden);
     this.root.classList.toggle('butcrie', !this.el.banner.hidden && this.el.banner.classList.contains('goal'));
     this.root.classList.toggle('penalty', spotKick && !opts.replaying);
     if (!this.el.minimap.hidden) this.drawMap(m, frame);
+  }
+
+  // À l'arrêt du jeu, une petite pile orange au-dessus des trois joueurs les plus fatigués de son équipe ; les autres se voient sur la carte.
+  fatigues(m, renderer, frame, cacher) {
+    let n = 0;
+    if (m.fatigue && !cacher && !ENJEU.has(m.phase)) {
+      const las = (t) => m.players.filter((p) => p.team === t && !p.sentOff && p.human < 0 && barres(p) === 1).sort((a, b) => a.energie - b.energie).slice(0, 3);
+      for (const p of [0, 1].flatMap((t) => (m.seats.some((s) => s.team === t) ? las(t) : []))) {
+        if (!renderer.project(frame[p.id * STRIDE], 2.25, frame[p.id * STRIDE + 1], this.screen)) continue;
+        const d = this.piles[n] ??= this.el.labels.appendChild(Object.assign(document.createElement('div'), { className: 'tag fatigue', innerHTML: pile(1) }));
+        d.hidden = false; d.style.transform = `translate(${this.screen.x.toFixed(1)}px, ${this.screen.y.toFixed(1)}px) translate(-50%, -100%)`; n++;
+      }
+    }
+    for (let i = n; i < this.piles.length; i++) this.piles[i].hidden = true;
+  }
+
+  // « Xavi est fatigué → Fàbregas » : une proposition, du côté de celui qui peut y répondre.
+  proposer(m, cacher) {
+    for (let i = 0; i < 2; i++) {
+      const O = this.offres[i], seat = m.seats[i], o = seat && !cacher && m.phase !== 'change' ? m.banc.offre[seat.team] : null;
+      let html = '';
+      if (o) {
+        const a = personne(m, o.sort), b = m.gens[seat.team][o.entre], L = this.touches(i, m.phase === 'setpiece' && m.sp.taker === seat.pid);
+        html = `${m.seats.length > 1 ? `<b class="j">Joueur ${i + 1}</b>` : ''}<div>${pile(1)}<b>${a.short}</b> est fatigué</div><div><em>→</em><b>${b.short}</b> ${b.number} ${fleche(b.forme)}</div><div class="oui"><s></s>${L ? `Tenir <kbd>${L}</kbd> : Oui` : 'Oui : Pause, Changements'}</div>`;
+      }
+      if (html !== O.html) { O.html = html; O.el.hidden = !html; O.el.innerHTML = html; O.jauge = O.el.querySelector('s'); }
+      if (o) O.jauge.style.transform = `scaleX(${Math.min(1, o.tenu[i] / TENIR).toFixed(3)})`;
+    }
   }
 
   // Force du geste en cours, ou de celui qui vient de partir, à côté du joueur qui frappe.
@@ -443,6 +496,8 @@ export class Hud {
       g.fillStyle = fond;
       g.beginPath(); g.arc(X(frame[k]), Z(frame[k + 1]), 3, 0, Math.PI * 2); g.fill();
       if (bord) { g.strokeStyle = bord; g.stroke(); }
+      // Fatigué, et de son équipe : un contour orange.
+      if (m.fatigue && barres(m.players[i]) === 1 && m.seats.some((s) => s.team === m.players[i].team)) { g.strokeStyle = '#ff8a1f'; g.lineWidth = 2; g.beginPath(); g.arc(X(frame[k]), Z(frame[k + 1]), 4, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
     }
     for (let i = 0; i < m.seats.length; i++) {
       const k = m.seats[i].pid * STRIDE;
@@ -456,12 +511,13 @@ export class Hud {
 
   // ---------------- Écrans pleins ----------------
   lineups(m) {
+    const banc = (t) => { const L = m.gens[t].filter((g) => g.etat === 'banc'); return L.length ? `<p class="banc"><b>Banc</b> ${L.map((g) => `<span>${g.number} ${g.short} ${fleche(g.forme)}</span>`).join(' ')}</p>` : ''; };
     const col = (t) => {
       const rows = FORMATION.map((f, s) => {
         const p = m.players[t * 11 + s];
-        return `<li><i>${p.number}</i><span>${playerName(p)}</span><em>${ROLE_LABELS[p.role]}</em></li>`;
+        return `<li><i>${p.number}</i><span>${playerName(p)} ${m.fatigue ? fleche(p.forme) : ''}</span><em>${ROLE_LABELS[p.role]}</em></li>`;
       }).join('');
-      return `<div class="lineup" style="--c:${this.equipes[t].couleur}"><h3>${this.flags[t]} ${this.equipes[t].nom}<small>4-3-3</small></h3><ul>${rows}</ul></div>`;
+      return `<div class="lineup" style="--c:${this.equipes[t].couleur}"><h3>${this.flags[t]} ${this.equipes[t].nom}<small>4-3-3</small></h3><ul>${rows}</ul>${banc(t)}</div>`;
     };
     this.overlay(`<div class="lineups">${col(0)}${col(1)}</div><p class="skip">Une touche d'action pour passer</p>`);
   }
@@ -506,7 +562,7 @@ export class Hud {
       const m2 = max || Math.max(x, y, 1);
       return `<tr><td>${x}</td><th>${label}<div class="bars"><i style="width:${(x / m2) * 50}%"></i><i style="width:${(y / m2) * 50}%"></i></div></th><td>${y}</td></tr>`;
     };
-    const scorers = (t) => m.scorers.filter((s) => s.team === t).map((s) => `${m.players[s.pid].short} ${s.minute}'${s.own ? ' (csc)' : ''}`).join('<br>');
+    const scorers = (t) => m.scorers.filter((s) => s.team === t).map((s) => `${personne(m, s.qui).short} ${s.minute}'${s.own ? ' (csc)' : ''}`).join('<br>');
     const so = m.period === 5 ? `<p class="so">Tirs au but : ${m.so.score[0]} - ${m.so.score[1]}</p>` : '';
     return `<div class="stats"><h2>${title}</h2>
       <div class="head"><div>${this.flags[0]}<b>${this.equipes[0].nom}</b></div><strong>${m.score[0]} - ${m.score[1]}</strong><div><b>${this.equipes[1].nom}</b>${this.flags[1]}</div></div>
@@ -526,8 +582,8 @@ export class Hud {
   }
 
   manOfTheMatch(m) {
-    let best = m.players[0], bs = -1e9;
-    for (const p of m.players) {
+    let best = null, bs = -1e9;
+    for (const p of [...joueursDuMatch(m, 0), ...joueursDuMatch(m, 1)]) {
       const s = p.goals * 3 + p.assists * 2 + p.onTarget * 0.5 + p.passOk * 0.08 + p.tackles * 0.3 + p.saves * 0.55
         - p.fouls * 0.25 - (p.sentOff ? 3 : 0) + (p.team === m.winner ? 0.6 : 0);
       if (s > bs) { bs = s; best = p; }

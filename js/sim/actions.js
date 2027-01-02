@@ -3,6 +3,7 @@ import { DT, HALF_L, HALF_W, GOAL_HALF_W, GRAVITY, ACT, KICK } from './constants
 import { clamp, len, lerp, segDist, angleDiff } from '../core/math.js';
 import { controlTouch, deflectTouch } from './possession.js';
 import { foulCheck } from './rules.js';
+import { FORMES, force, imprecis } from './forme.js';
 import { glissade, glisser, piquer, pose, tendreLaJambe, toucherTacle } from './defense.js';
 
 const AIR_K = 0.0105;
@@ -162,7 +163,7 @@ function errorAngle(m, p, stat, base) {
   s += human ? 0.008 : diff.passErr;
   s *= 1 + pressureOn(m, p) * (human ? 0.5 : 0.9);
   if (m.ball.wet) s *= 1.15;
-  return m.rng.gauss() * s;
+  return m.rng.gauss() * s * imprecis(p);
 }
 
 export function laneRisk(m, fx, fz, tx, tz, team) {
@@ -455,6 +456,7 @@ export function doShot(m, p, aimZ, power, finesse, kind = 'foot', rasant = false
   const loin = human && !chip && !volley ? clamp((dist - 20) / 4, 0, 1) * clamp((power - 0.45) / 0.2, 0, 1) * clamp((0.93 - power) / 0.05, 0, 1) : 0;
   sig *= 1 - 0.4 * loin;
   if (m.ball.wet) sig *= 1.1;
+  sig *= imprecis(p);
   if (turn > 1.9) speed *= 0.8;
 
   const timing = volley ? KICK.volley : chip ? KICK.chip : KICK.shot;
@@ -594,7 +596,7 @@ export function doHeader(m, p, mode, aimZ, vers = -1) {
   if (!beginKick(m, p, ACT.HEADER, KICK.header, ax, az)) return false;
   m.lastHeader = m.time;
   p.actionY = Math.max(0, b.y - 1.75);
-  const sig = 0.06 * (1.9 - p.attrs.head / 90) * (1 + pressureOn(m, p, 2) * 0.8) * (p.human >= 0 ? 0.85 : m.diff[p.team].shotErr);
+  const sig = 0.06 * (1.9 - p.attrs.head / 90) * (1 + pressureOn(m, p, 2) * 0.8) * (p.human >= 0 ? 0.85 : m.diff[p.team].shotErr) * imprecis(p);
   const e = m.rng.gauss() * sig;
   const c = Math.cos(e), s = Math.sin(e);
   const T = al / speed;
@@ -751,7 +753,9 @@ function resolveShoulder(m, p) {
   if (behind && m.rng.chance(0.5)) { foulCheck(m, p, o, false, 1); return; }
   let q = 0.46 + (p.attrs.power - o.attrs.power) * 0.012 + (p.attrs.def - o.attrs.tech) * 0.004
     + (len(p.vx, p.vz) - len(o.vx, o.vz)) * 0.05;
+  q -= FORMES.notes * 0.016 * (p.forme - o.forme);      // la forme du jour ne joue pas dans une charge : 0,012 sur la puissance, 0,004 sur la défense et la technique
   if (p.human < 0) q *= 0.8 + 0.08 * m.diff[p.team].id;
+  q *= force(p, o);
   q -= REPEAT.grip * p.tackleRep;
   if (m.rng.chance(clamp(q, 0.05, 0.85)) && controlTouch(m, p)) {
     const vp = len(p.vx, p.vz) || 1;

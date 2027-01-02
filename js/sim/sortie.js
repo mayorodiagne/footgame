@@ -8,6 +8,7 @@ import { PRED_N, PRED_DT } from './match.js';
 import { doTackle, doPass, doLob, startKick, choosePassTarget } from './actions.js';
 import { inOwnBox } from './keeper.js';
 import { rejoindre } from './conduite.js';
+import { GESTE } from './parades.js';
 
 export const SORT = 0.13;           // appui plus long : il sort (s)
 export const MOMENT = 0.32;         // appui bref : au plus tôt ce temps avant le contact (s)
@@ -22,7 +23,7 @@ const DETENTE = 0.32;               // le saut commence ce temps avant la prise 
 
 export function creerMains() {
   return { react: 0, threat: false, holdT: 0, diveVX: 0, diveVZ: 0, diveY: 0, diveSide: 0, feet: false, err: 0, lecture: 0,
-    appui: -9, bon: false, bien: false, cote: 0, sort: 0, parti: -9, fige: -9, prend: 0, vise: false, viseX: 0, viseZ: 0, piedsT: 0, vu: 0, dz: 0, manque: 0, battu: -9, surpris: '', croit: 0, pied: -1, sursaut: -9 };
+    appui: -9, bon: false, bien: false, cote: 0, sort: 0, parti: -9, fige: -9, prend: 0, vise: false, viseX: 0, viseZ: 0, piedsT: 0, vu: 0, dz: 0, manque: 0, battu: -9, surpris: '', croit: 0, pied: -1, sursaut: -9, geste: 0, tirD: 99, tirT: 9, delai: 0 };
 }
 
 // La touche du joueur : front de l'appui, puis maintien.
@@ -132,7 +133,7 @@ export function seCoucher(m, k) {
   const b = m.ball, d = len(b.x - k.x, b.z - k.z) || 1, nx = (b.x + b.vx * 0.08 - k.x) / d, nz = (b.z + b.vz * 0.08 - k.z) / d;
   m.setAction(k, ACT.DIVE, 0.75, nx, nz);
   k.vx = nx * 5.6; k.vz = nz * 5.6;
-  k.gk.diveSide = nz >= 0 ? 1 : -1; k.gk.diveY = 0.3;
+  k.gk.diveSide = nz >= 0 ? 1 : -1; k.gk.diveY = 0.3; k.gk.geste = GESTE.MAINS;      // à deux mains, quel qu'ait été son geste d'avant
   k.tackleCd = 1.2;
 }
 

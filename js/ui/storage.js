@@ -2,6 +2,7 @@
 import { VIBRE, profilValide } from '../input/manettes.js';
 import { DISPOSITIONS } from '../input/dispositions.js';
 import { PASSES, GARDIENS } from '../sim/control.js';
+import { CHANGEMENTS } from '../sim/banc.js';
 
 const KEY = 'lions-et-coqs.v1';
 
@@ -15,6 +16,7 @@ export const DEFAULTS = {
   manettes: { mort: 0.22, vibre: 'normal', disposition: 'fc', profils: {} },      // profils : réglage guidé, par modèle
   passes: ['assistee', 'assistee'],      // aide aux passes, par joueur
   gardien: 'aide',                // 'auto', 'aide' ou 'manuel'
+  changements: 'proposes',        // 'proposes', 'auto' ou 'menu'
   // `equipes` : le dernier choix, celle du joueur 1 d'abord ; `team` : son camp (0 reçoit). Avant cet écran, `team` seul disait laquelle des deux premières.
   setup: { equipes: [], team: 0, difficulty: 0, duration: 6, night: false, weather: 'clear', offside: true, drawRule: 'draw', players: 1 },
   record: {},
@@ -43,6 +45,7 @@ function assainir(s) {
   if (!['toujours', 'debut', 'jamais'].includes(s.aide)) s.aide = DEFAULTS.aide;
   if (!Array.isArray(s.passes)) s.passes = [];
   s.passes = [0, 1].map((i) => (PASSES.includes(s.passes[i]) ? s.passes[i] : DEFAULTS.passes[i]));
+  if (!CHANGEMENTS.includes(s.changements)) s.changements = DEFAULTS.changements;
   if (!GARDIENS.includes(s.gardien)) s.gardien = DEFAULTS.gardien;
   return s;
 }

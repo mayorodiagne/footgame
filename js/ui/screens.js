@@ -6,6 +6,7 @@ import { PAS_VUE, manettesMenu, rejoindreMenu } from './ecrans-manettes.js';
 import { PASSES, GARDIENS } from '../sim/control.js';
 import { PASSES_NOMS, entrainementMenu, pauseAtelier } from './entrainement.js';
 import { equipesMenu } from './ecran-equipes.js';
+import { CHOIX, ligneChangements } from './changements.js';
 import { garde, titreReprise } from './reprise.js';
 import { TOUCHE, lignePleinEcran, possible } from './plein-ecran.js';
 
@@ -208,6 +209,7 @@ export function optionsMenu(app, back, keep = false) {
       choice('Qualité graphique', st, 'quality', [{ value: 'low', label: 'Basse' }, { value: 'medium', label: 'Moyenne' }, { value: 'high', label: 'Haute' }], (v) => { app.renderer.setQuality(v); save(); }),
       ...[0, 1].map((i) => choice(`Aide aux passes, joueur ${i + 1}`, st.passes, i, PASSES.map((value) => ({ value, label: PASSES_NOMS[value] })), () => { app.reglerJoueurs(); save(); })),
       choice('Gardien', st, 'gardien', GARDIENS.map((value) => ({ value, label: { auto: 'Automatique', aide: 'Aidé', manuel: 'Manuel' }[value] })), () => { app.reglerJoueurs(); save(); }),
+      choice('Changements', st, 'changements', CHOIX, () => { app.reglerJoueurs(); save(); }),
       choice('Aide aux touches', st, 'aide', AIDES, (v) => { app.hud.mode = v; save(); }),
       { label: 'Manettes', hint: 'Bluetooth, essai, vibrations', onSelect: () => manettesMenu(app, () => optionsMenu(app, back)) },
       { label: 'Retour', primary: true, onSelect: back },
@@ -256,6 +258,7 @@ export function pauseMenu(app, note = '') {
     html: keyTable(app, two ? app.input.sources : [app.input.dernier]),
     items: [
       { label: 'Reprendre', primary: true, onSelect: () => app.resume() },
+      ...ligneChangements(app),
       { label: 'Commandes', onSelect: () => (two ? controlsMenu(app, app.mode, true, self) : commandsMenu(app, self)) },
       { label: 'Options', onSelect: () => optionsMenu(app, self) },
       ...lignePleinEcran(app),

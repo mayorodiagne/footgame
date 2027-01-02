@@ -7,6 +7,7 @@ import { offsideTouch } from './rules.js';
 import { aerialChance } from './actions.js';
 import { accueillir } from './conduite.js';
 import { elan } from './defense.js';
+import { force } from './forme.js';
 
 export function resetPossession(m) {
   m.owner = -1;
@@ -206,6 +207,7 @@ function resolveTouch(m, p) {
       let q = 0.65 + (p.attrs.def - 75) * 0.008 - (own.attrs.tech - 75) * 0.013 + (p.attrs.power - own.attrs.power) * 0.002;
       q *= shield * (1 - 0.68 * elan(m, p));      // en pleine course, on passe à côté
       if (own.human >= 0 && p.human < 0 && m.diff[p.team].vsHuman) q *= m.diff[p.team].vsHuman.duel;
+      q *= force(p, own);
       if (!m.rng.chance(clamp(q, 0.06, 0.85))) {
         p.touchCd = 0.5;
         p.stun = Math.max(p.stun, 0.16);

@@ -6,6 +6,7 @@ import { clamp, len, segDist, segT } from '../core/math.js';
 import { controlTouch, deflectTouch } from './possession.js';
 import { foulCheck } from './rules.js';
 import { dirigee } from './ai.js';
+import { force } from './forme.js';
 
 export const JAMBE = 0.88;          // du bassin au bout du pied tendu (m)
 const PAS = 5.5;                    // le pas du tacle vers le ballon (m/s)
@@ -101,6 +102,7 @@ export function toucherTacle(m, p, rater) {
   let q = c ? 0.22 + 0.78 * e + (p.attrs.def - c.attrs.tech) * 0.006 : 0.96;
   if (dos > 0.5) q -= 0.35; else q += dos < -0.5 ? 0.08 : 0.05;
   q -= 0.24 * rep + 0.4 * jete;
+  q *= force(p, c);
   if (c && p.human < 0) q *= 0.77 + 0.13 * m.diff[p.team].id;
   else if (c && c.human < 0) q += (net ? CHOISI[m.diff[c.team].id] : 0) - PROTEGE[m.diff[c.team].id];      // un porteur Légende couvre mieux son ballon
   if (m.rng.chance(clamp(q, 0.04, 0.96)) && controlTouch(m, p)) {
@@ -217,7 +219,7 @@ export function glissade(m, p, rater) {
   if (!own || own.team === p.team) q += 0.3;
   if (p.human < 0) q *= 0.77 + 0.13 * m.diff[p.team].id;
   else if (c && c.human < 0) q -= 0.5 * face * Math.max(0, PROTEGE[m.diff[c.team].id]);
-  q -= 0.22 * rep;
+  q = q * force(p, c && c.team !== p.team ? c : null) - 0.22 * rep;
   const adv = c && c.team !== p.team ? c : null, gagne = m.rng.chance(clamp(q, 0.03, 0.9));
   if (!deflectTouch(m, p)) return;
   if (gagne) {

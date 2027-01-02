@@ -20,6 +20,16 @@ export default {
     ['Lionel', 'Messi', 10, 0xdba98a, 0x3f2b1d, 1, 1.70],
     ['David', 'Villa', 7, 0xcca084, 0x100d0b, 1, 1.75],
   ],
+  // Le banc : mêmes colonnes, puis la ligne (GK, DF, MF, FW). Effectif et numéros de la même page Wikipédia que le onze.
+  banc: [
+    ['José Manuel', 'Pinto', 13, 0xc68e68, 0x100d0b, 3, 1.85, 'GK'],
+    ['Javier', 'Mascherano', 14, 0xcca084, 0x2c1d13, 0, 1.74, 'DF'],
+    ['', 'Adriano', 21, 0x8c6246, 0x100d0b, 0, 1.72, 'DF'],
+    ['Cesc', 'Fàbregas', 4, 0xdcb59b, 0x3a281c, 1, 1.75, 'MF'],
+    ['Seydou', 'Keita', 15, 0x472919, 0x0d0b0a, 0, 1.83, 'MF'],
+    ['', 'Pedro', 17, 0xd6a27c, 0x2c1d13, 1, 1.69, 'FW'],
+    ['Isaac', 'Cuenca', 23, 0xd9a988, 0x3a281c, 1, 1.79, 'FW'],
+  ],
   vedettes: [10, 6, 8],                                      // sur l'écran de choix ; la première donne son numéro au maillot
   // Ce qui distingue un joueur d'un autre au même poste, par numéro, à somme nulle (même ordre que le style).
   dons: { 10: [4, 9, 3, 1, -8, 0, -9, 0], 6: [-4, 3, 11, 0, -4, 0, -6, 0], 8: [0, 7, 4, -2, -5, 0, -4, 0] },

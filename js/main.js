@@ -19,11 +19,13 @@ import { Menus } from './ui/menus.js';
 import { loadSettings, addResult } from './ui/storage.js';
 import { mainMenu, pauseMenu, endMenu } from './ui/screens.js';
 import { garde, garder, oublier } from './ui/reprise.js';
+import { rappelDemandes } from './ui/changements.js';
 import { regleeOuConnue } from './ui/ecrans-manettes.js';
 import { PleinEcran, TOUCHE, possible } from './ui/plein-ecran.js';
 import { NOMS_TACTILES, momentManette, nomsTactiles, situation } from './ui/touches.js';
 import { installTestApi } from './testapi.js';
 import { Veille } from './veille.js';
+import { GENS } from './sim/banc.js';
 
 const INTRO_TIME = 11;
 const GARDE = 5;                 // le match en cours est gardé toutes les cinq secondes (ui/reprise.js)
@@ -49,6 +51,7 @@ class App {
     this.commentator = new Commentator(this.speech);
     this.hud = new Hud(document.getElementById('hud'), this.equipes);
     this.hud.libelles = (src) => this.input.libelles(src);
+    this.hud.touches = (i, tire) => (this.touchRoot.hidden ? this.input.toucheChangement(this.input.sources[i], tire) : 'Appel');
     this.hud.mode = this.settings.aide;
     this.avisEl = document.getElementById('avis');
     this.avisT = 0;
@@ -291,7 +294,8 @@ class App {
     document.body.classList.remove('ended');
     this.match = match;
     this.garde = false; this.gardeT = 0;
-    this.replayBuffer.clear();
+    this.replayBuffer.clear(); this.changeA = 0;      // première image après le dernier changement : un ralenti ne remonte pas avant
+    this.renderer.players.placer(match);
     this.replay = null;
     this.mood.reset();
     this.hud.reset();
@@ -336,7 +340,7 @@ class App {
           : s.players === 2 ? [{ team }, { team: 1 - team }] : [{ team }];
     return {
       seed: this.newSeed(), equipes: this.equipes.map((e) => e.code), difficulty: [s.difficulty, s.difficulty], duration: s.duration,
-      night: s.night, weather: s.weather, offside: s.offside, drawRule: s.drawRule,
+      night: s.night, weather: s.weather, offside: s.offside, drawRule: s.drawRule, changements: this.settings.changements,
       humans, shootoutOnly: mode === 'shootout',
     };
   }
@@ -424,6 +428,7 @@ class App {
   // Réglages d'un joueur changés dans les Options : ils valent tout de suite, même pendant un match.
   reglerJoueurs() {
     if (this.demo || !this.match) return;
+    this.match.config.changements = this.settings.changements;
     this.match.seats.forEach((s, i) => { s.passes = this.settings.passes[i]; s.gardien = this.settings.gardien; if (s.gardien !== 'manuel') s.gants = false; });
   }
 
@@ -506,6 +511,8 @@ class App {
     this.speech.pause(false);
     this.last = performance.now();
     this.updateTouch();
+    const attente = this.match.phase === 'change' ? '' : rappelDemandes(this.match);
+    if (attente) this.hud.banner(attente, 3, 'lower small', 4);
   }
 
   restart() {
@@ -572,6 +579,8 @@ class App {
     const m = this.match, a = this.audio;
     if (e.type === 'goal' || e.type === 'so_goal') { this.mood.goal(e.team); this.goalHandled = false; }
     if (!m.atelier) this.renderer.players.reagir(m, e);
+    if (e.type === 'change') { this.renderer.players.placer(m); this.changeA = this.replayBuffer.count; }
+    else if (e.type === 'offre') this.renderer.players.annoncer(e.team * GENS + e.value);
     if (this.demo) return;
     if (m.atelier) { this.bruitAtelier(m, e); return; }
     this.hud.onEvent(m, e);
@@ -645,6 +654,8 @@ class App {
       this.onPhase(m.phase, this.lastPhase);
       this.lastPhase = m.phase;
     }
+    // Demandé, pas encore fait : le visage de celui qui va entrer se prépare.
+    for (const t of [0, 1]) for (const d of m.banc.demandes[t]) this.renderer.players.annoncer(t * GENS + d.entre);
     if (this.demo) {
       if (m.over) this.startDemo();
       return;
@@ -658,6 +669,7 @@ class App {
   onPhase(phase, before) {
     const m = this.match;
     const cam = this.renderer.director;
+    if (before === 'change') { this.renderer.players.placer(m); this.changeA = this.replayBuffer.count; }
     if (this.demo) return;
     if (phase === 'halftime') {
       this.hud.clearBanner();
@@ -668,6 +680,7 @@ class App {
       cam.cut('broadcast');
     }
     if (phase === 'setpiece') { this.renderer.fondu(); if (m.sp.type === 'kickoff') this.hud.finBut(); }
+    if (phase === 'change') { this.renderer.fondu(); cam.cut('change'); this.hud.finBut(); }
     if (phase === 'goal') cam.cut('celebrate');
     else if (phase === 'setpiece') cam.cut(m.sp.type === 'penalty' ? 'penalty' : 'broadcast');
     else if (phase === 'dead' && cam.mode === 'penalty') cam.cut('broadcast');
@@ -688,7 +701,7 @@ class App {
     const lo = rb.count - rb.size + 2;
     // On ne remonte pas au-delà de la dernière remise en jeu : les joueurs y ont changé de place.
     const im = new Float32Array(FRAME_SIZE);
-    let debut = Math.max(lo, 0), avant = null;
+    let debut = Math.max(lo, 0, this.changeA), avant = null;
     for (let i = Math.max(debut, passes[0].from); i < goalAt; i++) {
       rb.read(i, im);
       const ici = [im[BALL_AT], im[BALL_AT + 2]];
@@ -837,7 +850,7 @@ class App {
       this.hud.updateAtelier(animDt, match, this.input.sources, !this.touchRoot.hidden);
       this.hud.updateHint(match, this.input.sources, this.state === 'play', !this.touchRoot.hidden);
       this.hud.updateAide(animDt, match, this.input.sources, this.state === 'play', !this.touchRoot.hidden);
-      if (!this.touchRoot.hidden) this.input.nommerTactile(this.touchRoot, nomsTactiles(situation(match, match.seats[0]), match.seats[0].gardien) || this.input.nomsTactiles || NOMS_TACTILES.attaque);
+      if (!this.touchRoot.hidden) this.input.nommerTactile(this.touchRoot, nomsTactiles(match.banc.offre[match.seats[0].team] ? 'arret' : situation(match, match.seats[0]), match.seats[0].gardien) || this.input.nomsTactiles || NOMS_TACTILES.attaque);
     }
   }
 

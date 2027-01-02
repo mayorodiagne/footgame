@@ -2,7 +2,7 @@
 // Une seule texture de corps par tenue ; le teint, les chaussures, le nom et le numéro de chacun
 // sont posés par la carte graphique, ce qui évite une grande image par joueur.
 import * as THREE from '../../vendor/three.module.js';
-import { buildSquad } from '../sim/teams.js';
+import { LIGNE, buildBanc, buildSquad } from '../sim/teams.js';
 import { dansLeTemps, dossierEquipe } from '../equipes.js';
 import { tenueArbitre } from '../tenues.js';
 
@@ -13,7 +13,10 @@ const CARRURE = { GK: 'costaud', RB: 'fin', CB: 'costaud', LB: 'normal', DM: 'no
 const CHAUSSURES = [0x141414, 0xe8e8e8, 0xd8ff2a, 0xff3d6e, 0x2f7bff, 0xff7a1a];
 // Les images des tenues d'une équipe pour ce match : domicile ou extérieur, et le gardien.
 const tenues = (e) => [`${e.code}/${e.corps ?? 'corps'}`, `${e.code}/corps_gk`];
-const CASES = 5, COTE = 256;          // planche des noms et numéros : 5 × 5 cases
+// Un remplaçant garde le sien où qu'il joue : d'après sa ligne.
+const CARRURE_BANC = { GK: 'costaud', DF: 'normal', MF: 'normal', FW: 'fin' };
+const CASES = 6, COTE = 256;          // planche des noms et numéros : 6 × 6 cases, une par personne, banc compris
+export const GENS = 18;               // personnes par équipe : les onze, puis sept remplaçants (sim/banc.js)
 
 // Un corps, des gestes et une bibliothèque de visages et de cheveux pour tout le monde ; chaque équipe
 // apporte ses onze têtes et ses tenues. Une image d'équipe se nomme « sen/tete03 », une image commune « corps_n ».
@@ -33,6 +36,7 @@ const une = (cle, demander) => {
 };
 // Chaque maillage garde le fichier où il se trouve.
 const situer = (maillages, b) => { for (const m of maillages) if (m) m.bin = b; };
+const estTete = (tetes) => { for (const t of tetes) for (const m of t.niveaux.flatMap(Object.values)) m.tete = true; return tetes; };
 
 const chargerCommun = () => une('commun', async () => {
   const [modele, bin, gestes, gbin] = await Promise.all([lire(`${COMMUN}perso.json`, 'json'), aLaSuite(() => lire(`${COMMUN}perso.bin`, 'arrayBuffer')), lire(`${COMMUN}gestes.json`, 'json'), lire(`${COMMUN}gestes.bin`, 'arrayBuffer')]);
@@ -43,7 +47,16 @@ const chargerCommun = () => une('commun', async () => {
 const chargerTetes = (code) => une(`${code}/`, async () => {
   const f = `${dossierEquipe(code)}perso/tetes`, [{ tetes }, bin] = await Promise.all([lire(`${f}.json`, 'json'), aLaSuite(() => { if (!recus.has(`${code}/`)) throw new Error('une autre affiche a été choisie'); return lire(`${f}.bin`, 'arrayBuffer'); })]);
   for (const t of tetes) { situer(t.niveaux.flatMap(Object.values), bin); t.texture = `${code}/${t.texture}`; }
-  return tetes;
+  return estTete(tetes);
+});
+
+// Le banc d'une équipe, et le quatrième arbitre : des têtes demandées une fois le match prêt. Les visages restent des fichiers
+// (35 ko chacun) ; on ne les déplie qu'au moment où l'un d'eux va entrer.
+const chargerBanc = (code) => une(`${code}/banc`, async () => {
+  const f = code === 'quatrieme' ? `${COMMUN}quatrieme` : `${dossierEquipe(code)}perso/banc`;
+  const [{ tetes }, bin] = [await lire(`${f}.json`, 'json'), await aLaSuite(() => lire(`${f}.bin`, 'arrayBuffer'))];
+  for (const t of tetes) { situer(t.niveaux.flatMap(Object.values), bin); t.fichier = await lire(code === 'quatrieme' ? `${COMMUN}${t.texture}.jpg` : `${dossierEquipe(code)}perso/${t.texture}.jpg`, 'blob'); if (code !== 'quatrieme') t.texture = `${code}/${t.texture}`; }
+  return estTete(tetes);
 });
 
 const chargerImage = (nom) => une(nom, async () => {
@@ -74,6 +87,7 @@ export class Effectif {
     this.textures = {};
     this.geometries = new Map();
     this.images = {};
+    this.deplies = new Map();      // les visages en cours de décodage
     this.planche = { value: null };
     // La peau des corps est peinte dans une teinte de référence : on la remplace par celle de la tête.
     this.refPeau = new THREE.Color().setRGB(...this.modele.refPeau, THREE.SRGBColorSpace);
@@ -83,9 +97,46 @@ export class Effectif {
   equiper({ equipes, tetes, images }) {
     this.equipes = equipes; this.images = images;
     this.modele.tetes = [...tetes.flat(), this.modele.arbitre];
+    this.tetes = tetes; this.bancs = [null, null]; this.quatrieme = null;
+    this.gens = equipes.map((e) => [...buildSquad(e), ...buildBanc(e)]);
     this.fiches = this.composer();
     this.planche.value?.dispose();
     this.planche.value = this.plancheDesNoms();
+  }
+
+  /** Les têtes des remplaçants et du quatrième arbitre. Sans elles, le match se joue, et le remplaçant est une figurine. */
+  async completer() {
+    const { equipes } = this;
+    for (const [t, e] of equipes.entries()) { if (!e.banc) continue; const L = await chargerBanc(e.code); if (this.equipes !== equipes) return; this.bancs[t] = L; }
+    const [q] = await chargerBanc('quatrieme'); if (this.equipes === equipes) this.quatrieme = q;
+  }
+
+  /** La fiche d'une personne (0 à 35) à cet emplacement ; null tant que sa tête n'est pas là. */
+  ficheDe(qui, i) {
+    const t = Math.floor(qui / GENS), n = qui % GENS, tete = n < 11 ? this.tetes[t][n] : this.bancs[t]?.[n - 11];
+    return tete ? this.fiche(t, n, i, tete) : null;
+  }
+
+  /** Déplie le visage d'un remplaçant qui va peut-être entrer : tout est prêt quand le changement se fait. */
+  deplier(tete) {
+    if (!tete?.fichier || this.images[tete.texture]) return Promise.resolve();
+    // Un seul décodage par visage, même demandé à chaque image : tous attendent le même. Un visage illisible n'est pas réessayé sans fin.
+    let d = this.deplies.get(tete.texture);
+    if (!d) this.deplies.set(tete.texture, d = this.decoder(tete));
+    return d;
+  }
+
+  async decoder(tete) {
+    const i = new Image(), u = URL.createObjectURL(tete.fichier); i.src = u;
+    try { await i.decode(); this.images[tete.texture] = i; this.deplies.delete(tete.texture); } finally { URL.revokeObjectURL(u); }
+  }
+
+  /** Rend à la carte graphique les visages, reliefs et cheveux que plus personne ne porte sur la pelouse. */
+  elaguer(fiches) {
+    const portees = new Set(fiches.flatMap(({ tete: t }) => [t.texture, t.normale, t.poils, `${t.poils}_a`]));
+    for (const nom of Object.keys(this.textures)) if (/(tete|banc)[^/]*$|^m\d+_n$|^poils_/.test(nom) && !portees.has(nom)) { this.textures[nom].dispose(); delete this.textures[nom]; }
+    const maillages = new Set(fiches.flatMap(({ tete: t }) => t.niveaux.flatMap(Object.values)));
+    for (const [m, geo] of this.geometries) if (m.tete && !maillages.has(m)) { geo.dispose(); this.geometries.delete(m); }
   }
 
   /** Rend à la carte graphique ce qui appartient à une équipe partie, et les tenues qu'on ne porte plus. */
@@ -97,24 +148,28 @@ export class Effectif {
     for (const [m, geo] of this.geometries) if (!gardees.has(m)) { geo.dispose(); this.geometries.delete(m); }
   }
 
+  // Les onze de chaque équipe, puis l'arbitre.
   composer() {
     const fiches = [];
-    for (let i = 0; i < 23; i++) {
-      const arbitre = i === 22, equipe = this.equipes[i < 11 ? 0 : 1], gardien = !arbitre && i % 11 === 0;
-      const joueur = arbitre ? null : buildSquad(equipe)[i % 11];
-      fiches.push({
-        i, arbitre, gardien,
-        tete: this.modele.tetes[i],
-        carrure: arbitre ? 'normal' : CARRURE[joueur.role],
-        tenue: arbitre ? tenueArbitre(this.equipes).image : tenues(equipe)[+gardien],
-        masque: gardien ? 'masque_gardien' : 'masque_champ',
-        chaussures: arbitre ? 0x141414 : CHAUSSURES[(i * 7) % CHAUSSURES.length],
-        nom: arbitre ? '' : joueur.short, numero: arbitre ? '' : String(joueur.number),
-        encre: arbitre ? '#000000' : (gardien ? equipe.gkKit : equipe.kit).number,
-        taille: arbitre ? 1.82 : joueur.look.height,
-      });
-    }
-    return fiches;
+    for (let i = 0; i < 22; i++) fiches.push(this.fiche(i < 11 ? 0 : 1, i % 11, i, this.modele.tetes[i]));
+    return [...fiches, this.officiel(22, this.modele.tetes[22], 1.82)];
+  }
+
+  officiel(i, tete, taille) { return { i, case: -1, arbitre: true, gardien: false, tete, carrure: 'normal', tenue: tenueArbitre(this.equipes).image, masque: 'masque_champ', chaussures: 0x141414, nom: '', numero: '', encre: '#000000', taille }; }
+
+  // `n` : sa place dans la liste des dix-huit ; `i` : l'emplacement où il joue.
+  fiche(t, n, i, tete) {
+    const equipe = this.equipes[t], joueur = this.gens[t][n], gardien = n < 11 ? n === 0 : joueur.ligne === 'GK', qui = t * GENS + n;
+    return {
+      i, qui, case: qui, arbitre: false, gardien, tete,
+      carrure: n < 11 ? CARRURE[joueur.role] : CARRURE_BANC[joueur.ligne],
+      tenue: tenues(equipe)[+gardien],
+      masque: gardien ? 'masque_gardien' : 'masque_champ',
+      chaussures: CHAUSSURES[((t * 11 + n) * 7) % CHAUSSURES.length],
+      nom: joueur.short, numero: String(joueur.number),
+      encre: (gardien ? equipe.gkKit : equipe.kit).number,
+      taille: joueur.look.height,
+    };
   }
 
   texture(nom, couleur) {
@@ -138,14 +193,15 @@ export class Effectif {
     g.fillStyle = '#fff';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    for (const f of this.fiches) {
-      const x = (f.i % CASES + 0.5) * COTE, y = Math.floor(f.i / CASES) * COTE;
+    this.gens.forEach((L, t) => L.forEach((j, n) => {
+      const ou = t * GENS + n, x = (ou % CASES + 0.5) * COTE, y = Math.floor(ou / CASES) * COTE;
       g.font = '800 46px "Arial Narrow", Arial, sans-serif';
-      g.fillText(f.nom.toUpperCase(), x, y + 34, COTE - 30);
+      g.fillText(j.short.toUpperCase(), x, y + 34, COTE - 30);
       g.font = '800 178px "Arial Narrow", Arial, sans-serif';
-      g.fillText(f.numero, x, y + 158, COTE - 70);
-    }
+      g.fillText(String(j.number), x, y + 158, COTE - 70);
+    }));
     const t = new THREE.CanvasTexture(c);
+    t.format = THREE.RedFormat;            // du blanc et du noir : un octet par point suffit, et la planche pèse trois fois moins qu'en couleurs
     t.anisotropy = 4;
     return t;
   }
@@ -173,7 +229,7 @@ export class Effectif {
       masque: { value: this.texture(f.masque) }, planche: this.planche, lueur,
       teint: { value: new THREE.Color().setRGB(...f.tete.teint, THREE.SRGBColorSpace) }, refPeau: { value: this.refPeau },
       chaussures: { value: new THREE.Color(f.chaussures) }, encre: { value: new THREE.Color(f.encre) },
-      place: { value: new THREE.Vector2(f.i % CASES, CASES - 1 - Math.floor(f.i / CASES)) },
+      place: { value: f.case < 0 ? new THREE.Vector2(0, -1) : new THREE.Vector2(f.case % CASES, CASES - 1 - Math.floor(f.case / CASES)) },      // sans nom ni numéro : sous la planche, où tout est noir
     };
     corps.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
@@ -226,7 +282,7 @@ export class Effectif {
 
   // Mémoire graphique des textures des personnages (octets, niveaux réduits compris).
   poidsTextures() {
-    let total = this.planche.value.image.width * this.planche.value.image.height;
+    let total = this.planche.value.image.width * this.planche.value.image.height / 4;      // un octet par point, au lieu de quatre
     for (const nom in this.textures) total += this.images[nom].width * this.images[nom].height;
     return Math.round(total * 4 * 4 / 3);
   }

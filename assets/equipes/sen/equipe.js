@@ -20,6 +20,16 @@ export default {
     ['Nicolas', 'Jackson', 11, 0x35200f, 0x0d0b0a, 0, 1.86],
     ['Sadio', 'Mané', 10, 0x3f2417, 0x0d0b0a, 1, 1.74],
   ],
+  // Le banc : mêmes colonnes, puis la ligne (GK, DF, MF, FW). Liste des 26 du Mondial 2026 (Wikipédia, « 2026 FIFA World Cup squads ») ; Diarra, Ciss, Mbaye et Ndiaye sont entrés ce jour-là.
+  banc: [
+    ['Mory', 'Diaw', 23, 0x472919, 0x0d0b0a, 1, 1.97, 'GK'],
+    ['Abdoulaye', 'Seck', 4, 0x35200f, 0x0d0b0a, 0, 1.92, 'DF'],
+    ['Ismail', 'Jakobs', 14, 0x8a5a3b, 0x161008, 2, 1.84, 'DF'],
+    ['Habib', 'Diarra', 21, 0x54321f, 0x0d0b0a, 1, 1.79, 'MF'],
+    ['Pathé', 'Ciss', 6, 0x3b2115, 0x0d0b0a, 0, 1.86, 'MF'],
+    ['Ibrahim', 'Mbaye', 20, 0x6b4128, 0x0d0b0a, 2, 1.78, 'FW'],
+    ['Iliman', 'Ndiaye', 13, 0x62402a, 0x0d0b0a, 1, 1.80, 'FW'],
+  ],
   vedettes: [10, 3, 18],                                     // sur l'écran de choix ; la première donne son numéro au maillot
   recoit: ['fra'],                                           // à domicile contre elle, quel que soit le camp du joueur
   kit: { shirt: 0xf4f6f2, shorts: 0xf4f6f2, socks: 0xf4f6f2, trim: 0x00853f, trim2: 0xfdef42, trim3: 0xe31b23, number: '#0b6b35' },

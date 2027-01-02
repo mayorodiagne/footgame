@@ -2,8 +2,10 @@
 // captés (voir CREDITS.md). La simulation reste maîtresse de la position : ici on ne fait que
 // montrer, pied posé au sol et pied qui va au ballon compris.
 import * as THREE from '../../vendor/three.module.js';
-import { F, BALL_AT, STRIDE } from './snapshot.js';
-import { STATE_NAMES, stateOf, tientTouche, HIP } from './anim.js';
+import { F, BALL_AT, ENERGIE_AT, GESTE_AT, QUATRIEME, SCENE_AT, SORTANT, STRIDE } from './snapshot.js';
+import { SEUILS } from '../sim/forme.js';
+import { GESTE } from '../sim/parades.js';
+import { STATE_NAMES, stateOf, tientTouche, uneMain, vol, sommet, RECUL, HIP } from './anim.js';
 import { balancier, forgerAttentes, forgerFoulees, forgerMarches, rendreLesBras } from './forge.js';
 import { tombe } from './gants.js';
 
@@ -55,11 +57,27 @@ class Racine extends THREE.Group {
 }
 // Geste capté pour chaque état du jeu ; les autres états passent par les poses calculées.
 const CAPTES = { pass: 'passe', shot: 'tir', lob: 'tir', volley: 'tir', tackle: 'tacle' };
+// D'une pose à l'autre : durée du raccord (s), saut d'un os (rad) et du bassin (m) qui le déclenche, en une image.
+export const RACCORD = { duree: 0.15, seuil: 0.2, plein: 0.7, hauteur: 0.03 };
+export const PORTEE = { vif: 5, pied: 0.66, cote: 0.7 };      // ballon libre : vitesse par rapport à lui (m/s), distances où il le touche du pied et où il tente (m)
+const BRAS_OS = /Clavicle|Arm|Forearm|Hand/;      // les bras ne jouent pas le ballon : ils prennent leur temps
+const RV1 = [0, 0, 0], RV2 = [0, 0, 0], RQ = new THREE.Quaternion();
+// Une rotation, en vecteur : son axe, long de son angle ; et l'inverse.
+function rotation(Q, v) { const g = Q.w < 0 ? -1 : 1, s = Math.hypot(Q.x, Q.y, Q.z), f = s < 1e-7 ? 2 * g : (2 * g * Math.atan2(s, Math.abs(Q.w))) / s; v[0] = Q.x * f; v[1] = Q.y * f; v[2] = Q.z * f; }
+function deVecteur(v, Q) { const a = Math.hypot(v[0], v[1], v[2]), f = a < 1e-7 ? 0.5 : Math.sin(a / 2) / a; return Q.set(v[0] * f, v[1] * f, v[2] * f, Math.cos(a / 2)); }
+const ELAN_CORPS = 200;     // accélération du corps qui s'allonge vers le ballon (m/s²)
+const AMORTI = 0.055;       // le sol amortit la chute d'un plongeon en ce temps (s)
+// Le pied, par rapport au corps (m/s et m/s²) : la foulée va déjà à `libre` ; au-delà, il accélère.
+export const PIED = { vire: 800, genou: 11, frappe: 27, presse: 10, vite: 20, libre: 9, elan: 360 };
+const VITE_MAIN = 16;              // la main d'un gardien qui se détend (m/s)
 const TOUCHE_APRES = 0.09;         // après une touche de conduite, le pied accompagne puis revient dans la foulée (s)
 const TETES = 0.27;        // au tacle, deux têtes ne s'approchent pas plus (m, d'axe à axe)
 const A_COTE = 0.4;        // battu, ses mains s'arrêtent à cette distance du ballon, d'axe à centre (m)
 const RATTRAPE = 17;      // ballon capté : vitesse la plus grande vers les gants (m/s)
 const VOLTE = 17;                  // rotation du bassin au plus, pendant et après un tacle (rad/s)
+const DOIGTS = 0.16;             // du poignet au bout des doigts (m)
+const HAUT_VU = 0.05;             // le ballon dessiné est plus gros que le vrai, et posé plus haut d'autant (effects.js, m)
+const ESQUIVE = { rayon: 0.25, main: 0.29, jeu: 0.04, devant: 0.05, vite: 10, retour: 2.5 };      // gardien battu : ses jambes et ses bras laissent passer le ballon à cette distance, et jamais plus près que `jeu` en dessous (m) ; prévu de si loin (s), à cette vitesse, puis ils reviennent (m/s)
 const ECART_BALLON = 0.19;         // un pied passe à côté du ballon, jamais au travers (m, d'axe à centre)
 const AU_SOL = new Set(['dive', 'fall', 'slide']);
 const COTES = ['L', 'R'];
@@ -207,7 +225,7 @@ export class Humain {
   reset() {
     // Chacun part d'un autre moment de la foulée et de la respiration.
     this.phase = (this.fiche.i * 0.618) % 1; this.temps = this.fiche.i * 0.37; this.x = null; this.geste = null; this.allure = null; this.wDebout = 1; this.wCalc = 0; this.wArret = 0; this.vit = 0; this.pousse = 0;
-    this.verrou = [null, null]; this.appui = [null, null]; this.pied = [null, null]; this.balle = null; this.ballonContact = new THREE.Vector3(); this.clePrec = ''; this.las = 0; this.buste = 0; this.touche = null; this.ballonTouche = new THREE.Vector3(); this.vx = 0; this.vz = 0;
+    this.aMesurer = []; this.verrou = [null, null]; this.appui = [null, null]; this.pied = [null, null]; this.balle = null; this.ballonContact = new THREE.Vector3(); this.clePrec = ''; this.las = 0; this.buste = 0; this.touche = null; this.tend = { p: new THREE.Vector3(), w: 0, qui: -1, pied: false, corps: false, battu: false, debout: false, age: 0, portee: 1.7, manque: new THREE.Vector3() }; this.mainsAvant = [new THREE.Vector3(), new THREE.Vector3()]; this.mainsVues = false; this.ballonTouche = new THREE.Vector3(); this.vx = 0; this.vz = 0;
     this.yTete = null; this.yPrise = null; this.deltaTete = null; this.prise = null; this.lache = null; this.vu = null; this.chute = null; this.ballonVu = null; this.wGarde = 0; this.wAppui = 0; this.frappeur = 0; this.tireur = false; this.wMarque = 0; this.hanches = 0; this.ouvert = 0; this.eveil = 1; this.cap = 0; this.decal = new THREE.Vector3(); this.fondu = 0; this.etatPrec = ''; this.wBras = 0; this.bras = 0;
     this.regard = 0; this.vRegard = 0; this.hauteur = 0; this.tourne = 0; this.vTourne = 0; this.couche = 0; this.serre = 1; this.appel = 0; this.cours = null; this.calme = 0; this.pause = null; this.pauseAvant = null; this.wPause = 1; this.humeur = null; this.mort = 0; this.baisse = 0;
   }
@@ -299,7 +317,10 @@ export class Humain {
   // Ce qui fait vivre la foulée. Tout le corps se couche dans le virage et se penche pour partir ou freiner, les épaules
   // tournent avant les hanches, la tête suit le ballon ; réserve vidée, il s'affaisse et l'on voit le joueur souffler.
   vivre(out, v, frame, k, i, d, dt, saut, marque) {
-    const forme = frame[k + F.FORME], las = 1 - clamp((forme - 0.12) / 0.4, 0, 1);
+    // L'énergie du match : en orange, il souffle dès que le ballon s'arrête ; en jeu, sa course est un peu plus lourde.
+    const forme = frame[k + F.FORME], use = i < 22 ? clamp((SEUILS.orange + 0.05 - frame[ENERGIE_AT + i]) / 0.1, 0, 1) : 0;
+    this.use = use >= 0.5;
+    const las = Math.max(1 - clamp((forme - 0.12) / 0.4, 0, 1), use * (this.mort > 0.7 ? 0.9 : 0.3));
     this.las += clamp(las - this.las, -dt * 0.8, dt * 0.8);
     // Virage : la direction de la course tourne ; l'inclinaison est celle de l'équilibre, un peu retenue.
     const cours = Math.atan2(this.vz, this.vx);
@@ -364,7 +385,7 @@ export class Humain {
     const A = this.gestes.attentes[i & 1], calme = (this.mort > 0.7 && d > 4 || d > 34 || this.tireur) && this.wMarque <= 0;
     this.calme = saut ? (calme ? 1 : 0) : clamp(this.calme + (calme ? 1.4 : -3.5) * dt, 0, 1);
     if (this.calme > 0) {
-      const tour = Math.floor((this.temps + i * 2.3) / 7), h = Math.sin(tour * 91.7 + i * 17.3) * 9301, r = h - Math.floor(h), nom = r < 0.45 || this.tireur ? 'relax' : r < 0.85 || this.las < 0.35 ? 'hanches' : 'genoux';
+      const tour = Math.floor((this.temps + i * 2.3) / 7), h = Math.sin(tour * 91.7 + i * 17.3) * 9301, r = h - Math.floor(h), [a, b] = this.use ? [0.12, 0.5] : [0.45, 0.85], nom = r < a || this.tireur ? 'relax' : r < b || this.las < 0.35 ? 'hanches' : 'genoux';      // usé par le match : le plus souvent, mains sur les genoux
       if (saut || !this.pause) { this.pause = this.pauseAvant = nom; this.wPause = 1; }
       else if (nom !== this.pause && this.wPause >= 1) { this.pauseAvant = this.pause; this.pause = nom; this.wPause = 0; }
       this.wPause = Math.min(1, this.wPause + dt * 1.7);
@@ -435,6 +456,49 @@ export class Humain {
     out.q[0].premultiply(axe(Y, reste - Math.sign(reste) * max));
   }
 
+  // Le raccord entre deux poses ne fait pas tourner le bassin plus vite que cela quand il se met à tacler.
+  retenir(out, dt, saut) {
+    const avant = v3(0, 0, 1).applyQuaternion(this.dansLeCorps(out, this.idx.Pelvis).multiply(this.W0inv[this.idx.Pelvis])), vu = this.cap - Math.atan2(avant.x, avant.z), reste = Math.atan2(Math.sin(vu - this.lacetVu), Math.cos(vu - this.lacetVu)), max = 1.3 * VOLTE * dt;
+    if (saut || this.lacetVu === undefined || !this.volte || Math.abs(reste) <= max) { this.lacetVu = vu; return; }
+    this.lacetVu += Math.sign(reste) * max; out.q[0].premultiply(axe(Y, reste - Math.sign(reste) * max)); if (this.raccord) this.raccord.prec[0].copy(out.q[0]);
+  }
+
+  // D'un geste à l'autre : quand la pose voulue saute d'une image à la suivante, l'os part de là où il était, avec son élan, et la rejoint
+  // en `RACCORD.duree` s. Une pose qui avance d'elle-même, même très vite, n'est jamais touchée.
+  raccorder(out, dt, saut, limite, reste) {
+    const N = this.bones.length, R = this.raccord ??= { voulu: Array.from({ length: N }, q), pas: new Float32Array(N * 3), va: new Float32Array(N * 3), de: new Float32Array(N * 3), elan: new Float32Array(N * 3), t: new Float32Array(N).fill(9), T: new Float32Array(N).fill(1), prec: Array.from({ length: N }, q), y: 0, pasY: 0, deY: 0, elanY: 0, tY: 9, TY: 1, vY: 0, precY: 0, vu: 0 };
+    if (saut || !R.vu) { for (let b = 0; b < N; b++) { R.voulu[b].copy(out.q[b]); R.prec[b].copy(out.q[b]); R.t[b] = 9; R.pas.fill(0); R.va.fill(0); } R.y = R.precY = out.p.y; R.pasY = R.vY = 0; R.tY = 9; R.vu = 1; return; }
+    if (!(dt > 0)) { for (let b = 0; b < N; b++) out.q[b].copy(R.prec[b]); out.p.y = R.precY; return; }
+    const neuf = Math.min(RACCORD.duree, Math.max(0.034, reste)), seuil =      // un ballon à jouer : la pose est juste quand il arrive
+      limite * Math.max(1, dt * 60) ** 1.5, i = RQ, a = RV1, c = RV2;
+    for (let b = 0; b < N; b++) {
+      const k = b * 3, Q = out.q[b];
+      rotation(i.copy(R.voulu[b]).invert().multiply(Q), a);                                    // le pas que fait la pose voulue
+      const s = Math.hypot(a[0] - R.pas[k], a[1] - R.pas[k + 1], a[2] - R.pas[k + 2]);
+      R.voulu[b].copy(Q);
+      if (s > seuil) {
+        // Ce qui sépare l'os affiché de la pose neuve, et la vitesse qu'il avait.
+        rotation(i.copy(Q).invert().multiply(R.prec[b]), c);
+        for (let j = 0; j < 3; j++) { R.de[k + j] = c[j]; R.elan[k + j] = R.va[k + j] / dt; R.pas[k + j] = 0; }
+        const e = Math.hypot(R.elan[k], R.elan[k + 1], R.elan[k + 2]); if (e > 14) for (let j = 0; j < 3; j++) R.elan[k + j] *= 14 / e;
+        R.t[b] = 0; R.T[b] = BRAS_OS.test(this.noms[b]) ? RACCORD.duree : neuf;
+      } else for (let j = 0; j < 3; j++) R.pas[k + j] = a[j];
+      const T = R.T[b];
+      if (R.t[b] < T) {
+        R.t[b] += dt; const u = Math.min(1, R.t[b] / T), w = 1 - u * u * (3 - 2 * u), h = T * u * (1 - u) * (1 - u);
+        for (let j = 0; j < 3; j++) c[j] = R.de[k + j] * w + R.elan[k + j] * h;
+        Q.multiply(deVecteur(c, i));
+      }
+      rotation(i.copy(R.prec[b]).invert().multiply(Q), c); for (let j = 0; j < 3; j++) R.va[k + j] = c[j];
+      R.prec[b].copy(Q);
+    }
+    // La hauteur du bassin, de la même façon.
+    const p = out.p.y - R.y; R.y = out.p.y;
+    if (Math.abs(p - R.pasY) > RACCORD.hauteur * Math.max(1, dt * 60) ** 1.5) { R.deY = R.precY - out.p.y; R.elanY = clamp(R.vY / dt, -3, 3); R.tY = 0; R.TY = neuf; R.pasY = 0; } else R.pasY = p;
+    const T = R.TY; if (R.tY < T) { R.tY += dt; const u = Math.min(1, R.tY / T); out.p.y += R.deY * (1 - u * u * (3 - 2 * u)) + R.elanY * T * u * (1 - u) * (1 - u); }
+    R.vY = out.p.y - R.precY; R.precY = out.p.y;
+  }
+
   // Tourne un os, et tout ce qu'il porte, autour de la verticale.
   tordre(out, b, angle) {
     const parent = this.dansLeCorps(out, this.parent[b]);
@@ -487,16 +551,15 @@ export class Humain {
 
   // Plongeon composé : poussée sur la jambe d'appui, envol bras tendus vers le ballon, chute sur le
   // flanc, genoux ramenés, puis le gardien se relève.
-  plongeon(s, frame, k) {
+  plongeon(s, frame, k, geste) {
     const t = frame[k + F.T], dur = frame[k + F.DUR] || 1, haut = clamp(frame[k + F.DIVEY], 0.25, 2.1);
     const cote = frame[k + F.SIDE] * Math.cos(frame[k + F.FACING]) >= 0 ? 1 : -1;     // +1 : vers sa droite
     const doux = (a, b) => { const x = clamp((t - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
-    const pousse = doux(0, 0.09), envol = doux(0.05, 0.3), sol = doux(dur * 0.52, dur * 0.7), releve = doux(dur * 0.74, dur);
-    const penche = haut > 1.2 ? 1.0 : 1.34, tient = this.prise ? Math.min(1, this.prise.t / 0.2) : 0;
+    const pousse = doux(0, 0.09), releve = doux(dur * 0.74, dur);
+    const penche = haut > 1.2 ? 1.0 : 1.34, planer = Math.max(0.3, haut - 1.12 * Math.cos(penche)), [envol, sol] = vol(t, dur, this.quand, planer - 0.2), tient = this.prise ? Math.min(1, this.prise.t / 0.2) : 0;
     s.roll = cote * ((0.3 * pousse + (penche - 0.3) * envol + (1.5 - penche) * sol) * (1 - releve) + 0.18 * releve);
-    const vol = Math.max(0.3, haut - 1.12 * Math.cos(penche));
     s.y = HIP - 0.2 * pousse * (1 - envol);
-    s.y += (vol - s.y) * envol;
+    s.y += (planer - s.y) * envol;
     s.y += (0.2 - s.y) * sol;
     s.y += (HIP - 0.42 - s.y) * releve;                 // il se relève en passant par l'accroupi
     s.pitch = 0; s.yaw = 0; s.twist = 0; s.nod = -0.25 * envol * (1 - releve);
@@ -511,6 +574,7 @@ export class Humain {
     // Bras tendus vers le ballon, puis repliés dessus s'il l'a capté ; sinon une main au sol pour se relever.
     const tendus = envol * (1 - releve) * (1 - tient);
     s.shL = s.shR = 2.55 * tendus + 0.4 + 0.75 * tient; s.shLX = -0.12; s.shRX = 0.12; s.elL = s.elR = 0.5 - 0.35 * tendus + 0.9 * tient;
+    uneMain(s, geste, cote, tendus);
     return s;
   }
 
@@ -649,9 +713,10 @@ export class Humain {
 
   // Les deux mains de part et d'autre du ballon. Hors de portée, elles se tendent vers lui.
   // `gauche` < 1 : la main gauche lâche le ballon, la droite le porte seule (relance).
-  mains(ballon, poids, portee = 1.3, gauche = 1) {
-    if (!(poids > 0)) return;
-    const E = this.root.scale.x;
+  // `poings` : les deux gants joints derrière le ballon, qu'ils frappent.
+  mains(ballon, poids, portee = 1.3, gauche = 1, poings = false) {
+    if (!(poids > 0)) return null;
+    const E = this.root.scale.x, manque = v3();
     if (gauche === 1) this.pencher(ballon, poids);
     const S = COTES.map((c) => ou(this.bones[this.idx[`${c} UpperArm`]]));
     const large = cv(S[0]).sub(S[1]).normalize();
@@ -659,9 +724,25 @@ export class Humain {
       const w = poids * (s ? 1 : gauche) * clamp((portee - ballon.distanceTo(S[s]) / E) / 0.3, 0, 1);
       if (w <= 0) return;
       const main = this.bones[this.idx[`${c} Hand`]];
-      const but = cv(ballon).addScaledVector(large, s ? -0.13 * gauche : 0.13).addScaledVector(cv(ballon).sub(S[s]).normalize(), -0.09);
+      const but = cv(ballon).addScaledVector(large, poings ? (s ? -0.055 : 0.055) : s ? -0.13 * gauche : 0.13).addScaledVector(cv(ballon).sub(S[s]).normalize(), poings ? -0.15 : -0.09);
       this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], main, ou(main).lerp(but, w));
+      if (w > 0.3) manque.addScaledVector(but.sub(ou(main)), 0.5);
     });
+    return manque;      // ce qui sépare encore les mains du ballon
+  }
+
+  // Une seule main, ou une seule jambe, va au ballon ; le corps s'incline avec elle. `s` : 0 à gauche, 1 à droite.
+  tendre(ballon, poids, s, pied) {
+    const E = this.root.scale.x, c = COTES[s];
+    if (pied) {
+      const P = this.orteil(c, v3()), H = ou(this.bones[this.idx[`${c} Thigh`]]), but = cv(ballon).addScaledVector(cv(ballon).sub(H).normalize(), -0.1);
+      but.y = Math.max(this.sol * E + 0.06, but.y); this.jambe(c, P.lerp(but, poids), 1);
+      return but.sub(this.orteil(c, v3()));
+    }
+    this.pencher(ballon, poids);
+    const S = ou(this.bones[this.idx[`${c} UpperArm`]]), main = this.bones[this.idx[`${c} Hand`]], but = cv(ballon).addScaledVector(cv(ballon).sub(S).normalize(), -0.17);
+    this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], main, ou(main).lerp(but, poids));
+    return but.sub(ou(main));
   }
 
   // Le point que visent les mains d'un gardien battu : devant le ballon, du côté de ses épaules, et plus haut si le ballon est au sol.
@@ -672,12 +753,18 @@ export class Humain {
   }
 
   // Où et quand (s) le ballon arrivera à hauteur du gardien ; null s'il ne vient pas vers lui.
-  arrivee(frame, x, z, cap) {
+  arrivee(frame, x, z, cap, debout, saute) {
     const c = Math.cos(cap), n = Math.sin(cap), B = BALL_AT;
     // Ballon presque arrêté qu'il va ramasser en courant : c'est sa course à lui qui les rapproche.
     const libre = frame[B + 1] < 0.7 && Math.hypot(frame[B + 3], frame[B + 5]) < 9 && Math.hypot(this.vx, this.vz) > 1;
     const vit = -((frame[B + 3] - (libre ? this.vx : 0)) * c + (frame[B + 5] - (libre ? this.vz : 0)) * n);
-    const loin = (frame[B] - x) * c + (frame[B + 2] - z) * n - (libre ? 0.75 : 0.3);
+    // Debout, il prend le ballon devant lui, à bout de bras : là où la simulation le lui donne (keeper.js).
+    let devant = libre ? 0.75 : 0.3;
+    if ((debout || saute) && !libre && vit >= 3) {
+      const r = saute ? 0.5 : Math.hypot(frame[B + 3], frame[B + 4], frame[B + 5]) < 9 ? 0.95 : 0.52, s = ((frame[B] - x) * c + (frame[B + 2] - z) * n) / vit, cote = -(frame[B] + frame[B + 3] * s - x) * n + (frame[B + 2] + frame[B + 5] * s - z) * c;
+      devant = clamp(Math.sqrt(Math.max(0, r * r - cote * cote)), 0.25, 0.62);
+    }
+    const loin = (frame[B] - x) * c + (frame[B + 2] - z) * n - devant;
     if (vit < 3 || loin < -0.6) return null;
     const dans = Math.max(0, loin / vit);
     const p = new THREE.Vector3(frame[B] + frame[B + 3] * dans, Math.max(0.12, frame[B + 1] + frame[B + 4] * dans - 4.9 * dans * dans), frame[B + 2] + frame[B + 5] * dans);
@@ -765,16 +852,41 @@ export class Humain {
       }
       if (g.delta && g.etat !== 'arme') but.copy(g.delta).multiplyScalar(u < 0 ? g.etat === 'tackle' ? clamp(g.tJeu / g.contact, 0, 1) : clamp(1 + u / Math.max(0.06, Math.min(g.contact, 0.25)), 0, 1) : clamp(1 - u / 0.35, 0, 1));
     }
+    // Gardien : ce qui manque à sa main ou à son pied pour être au ballon.
+    if (this.tend.w > 0) but.addScaledVector(this.tend.manque, this.tend.w);
     // Touche de conduite un peu loin : le buste suit la jambe qui s'allonge.
     if (this.touche && this.touche.w > 0 && this.touche.loin > 0) { but.addScaledVector(this.touche.vers, this.touche.loin * this.touche.w); this.sansHeurter(frame, k, but); }
     // Jamais plus de 5 m/s (7 pour une tête, 8 pour un tacle, très brefs) : le corps glisse vers sa place, il n'y saute pas.
     const pas = but.sub(this.decal);
-    const max = (g && g.etat === 'tackle' ? 8 : tete || this.touche ? 7 : 5) * dt;
-    if (pas.length() > max) pas.setLength(max);
+    const max = (g && g.etat === 'tackle' ? 8 : tete || this.touche || this.tend.w > 0 ? 7 : 5) * dt;
+    // Gardien : le corps prend son élan, il ne part pas à pleine vitesse en une image.
+    const permis = this.tend.w > 0 && dt > 0 ? Math.min(max, (this.vDecal || 0) + ELAN_CORPS * dt * dt) : max;
+    if (pas.length() > permis) pas.setLength(permis);
+    this.vDecal = pas.length();
     this.decal.add(pas);
     if (this.decal.lengthSq() < 1e-8) return;
     this.root.position.add(this.decal);
     this.root.decaler(this.bones, this.decal.x, this.decal.y, this.decal.z);
+  }
+
+  // Plongeon coupé net (coup de sifflet, ballon en main) : la hauteur qu'il avait encore se perd en un instant, pas d'une image à l'autre.
+  lever(dt, saut) {
+    const C = this.retombee; C.t = -1; if (saut || Math.abs(C.d) < 0.004) { C.d = 0; return; }
+    C.d -= Math.sign(C.d) * Math.min(Math.abs(C.d), 2.2 * dt); this.root.position.y += C.d; this.root.decaler(this.bones, 0, C.d, 0);
+  }
+
+  // Le ballon est passé : le gardien qui plongeait retombe, de la hauteur où il est et à la vitesse qu'il a. L'herbe l'amortit ; rien ne le
+  // retient en l'air, rien ne le rappelle vers le haut.
+  tomber(t, dur, dt) {
+    const E = this.root.scale.x, y = this.bones[0].lieu.y, C = this.retombee ??= { y, v: 0, actif: false, t: -1, g: 9.81, d: 0 }, sol = 0.145 * E;
+    if (t < C.t || C.t < 0) { C.y = y; C.v = 0; C.actif = false; C.d = 0; }
+    C.t = t; if (!(dt > 0)) return;
+    if (!C.actif && t > this.quand && (t > sommet(this.quand) || this.decal.y < -0.04)) { C.actif = true; C.v = clamp(C.v, -5, 4); C.g = Math.max(9.81, 2.8 * (C.y - sol) / Math.max(0.12, dur * 0.72 - t) ** 2); }
+    if (!C.actif) { const bas = Math.max(y, sol); if (bas > y) { this.root.position.y += bas - y; this.root.decaler(this.bones, 0, bas - y, 0); } C.v = (bas - C.y) / dt; C.y = bas; return; }
+    C.v = Math.max(C.v - (C.g + Math.max(0, C.v) * 14) * dt, -(C.y - sol) / AMORTI);
+    C.y = Math.max(sol, C.y + C.v * dt);
+    // Posé, il se relève avec son geste.
+    const d = C.d = (C.y - y) * (1 - clamp((t - dur * 0.68) / 0.1, 0, 1)); this.root.position.y += d; this.root.decaler(this.bones, 0, d, 0);
   }
 
   // Le corps ne glisse pas jusque dans un autre joueur : la jambe fait le reste.
@@ -906,11 +1018,19 @@ export class Humain {
     if (this.balle && dt > 0) {
       const approche = (this.balle.d - d) / dt;
       if (approche > 3 && d > 0.4 && (d - 0.4) / approche < 0.14) arrive = (d - 0.4) / approche;
+      // Un ballon vif se prend à bout de jambe, et il peut passer de côté : l'instant où il entre à portée du pied, ou celui où il passe au plus près.
+      const wx = frame[BALL_AT + 3] - this.vx, wz = frame[BALL_AT + 5] - this.vz, a = wx * wx + wz * wz, b = (bx - x) * wx + (bz - z) * wz;
+      if (a > PORTEE.vif * PORTEE.vif && b < 0) {
+        const pres = Math.sqrt(Math.max(0, d * d - b * b / a)), bord = Math.max(PORTEE.pied, pres + 0.02);
+        if (pres < PORTEE.cote) { const quand = d <= bord ? 0 : (-b - Math.sqrt(Math.max(0, b * b - a * (d * d - bord * bord)))) / a; if (quand < 0.14 && (arrive < 0 || quand < arrive)) arrive = quand; }
+      }
     }
     this.balle = { d };
     const gardien = i < 22 && i % 11 === 0;
     const debout = etat === 'loco' || etat === 'ready';
-    const vient = gardien && frame[k + F.APPEL] > 0 ? this.arrivee(frame, x, z, acteur.facing) : null;
+    const vient = gardien && frame[k + F.APPEL] > 0 ? this.arrivee(frame, x, z, acteur.facing, debout, etat === 'claim') : null;
+    // Le plongeon culmine quand le ballon arrive.
+    if (etat === 'dive') { if (this.etatPrec !== 'dive' || saut) { this.quand = 0.3; this.vuVenir = false; } if (vient && !(frame[k + F.T] > this.quand && this.vuVenir)) { const q = frame[k + F.T] + vient.dans; if (!this.vuVenir) this.tard = q + RECUL; this.quand = Math.min(q, this.tard); this.vuVenir = true; } }
     // Ballon en main : immobile dans la simulation, juste devant lui.
     const tenu = gardien && (etat === 'dive' || etat === 'hold' || etat === 'claim' || (etat === 'relance' && frame[k + F.AY] < 2) || (debout && frame[BALL_AT + 1] > 0.9)) && d < 0.95 && !frame[BALL_AT + 3] && !frame[BALL_AT + 4] && !frame[BALL_AT + 5];
     let contact = frame[k + F.CONTACT];
@@ -942,7 +1062,7 @@ export class Humain {
       const duree = g.contact + (g.etat === 'mains' ? (etat === 'hold' ? 0.3 : 0.6) : 0.45);
       g.w = clamp((g.age + dt) / 0.07, 0, 1) * clamp((duree - g.age) / 0.2, 0, 1);
       if (g.age >= duree) g = this.geste = null;
-    } else if (gardien && debout && vient && vient.dans < 0.26 && Math.abs(vient.cote) < 1 && vient.p.y < 2.5) {
+    } else if (gardien && debout && !(frame[GESTE_AT + i / 11] >= GESTE.HANDBALL && frame[GESTE_AT + i / 11] <= GESTE.BLOC) && vient && vient.dans < 0.26 && Math.abs(vient.cote) < 1 && vient.p.y < 2.5) {
       // Arrêt debout : le geste capté qui convient au côté et à la hauteur du ballon.
       const { p, dans, cote } = vient, haut = p.y > 1.5;
       const nom = p.y < 0.6 ? 'bas' : Math.abs(cote) < 0.3 ? (haut ? 'haut' : 'garde') : cote > 0 ? (haut ? 'haut_d' : 'cote') : (haut ? 'haut' : 'cote_g');
@@ -950,6 +1070,8 @@ export class Humain {
     } else if (!gardien && debout && v < 3 && !prep && (trap > 0.12 || arrive >= 0) && frame[BALL_AT + 1] < 0.6) {
       const dans = trap > 0.12 ? 0 : arrive;
       g = this.geste = { nom: 'controle', etat: 'controle', age: 0, contact: dans, w: 0.3, t: this.gestes.controle.cle - dans, tJeu: 0, fini: false };
+      // Le pied qui allait déjà au ballon le contrôle : l'autre n'aurait pas le temps d'y être.
+      if (dans < 0.09) g.pied = this.touche && this.touche.w > 0.15 ? this.touche.s : this.plusPres(frame);
     } else if (etat === 'loco' && prep > 0 && frame[BALL_AT + 1] < 1.2) {
       // Frappe armée tant que la touche est tenue : on voit la jambe partir en arrière dès l'appui,
       // puis monter avec la jauge, sans jamais se figer. Au relâchement, elle est déjà en route.
@@ -1016,7 +1138,7 @@ export class Humain {
     // ---- États sans geste capté.
     const calculer = !CAPTES[etat] && !debout;
     // Vu pour la première fois en plein geste (changement de plan) : il y est déjà, il n'y vient pas depuis la position debout.
-    this.wCalc = saut ? (calculer ? 1 : 0) : clamp(this.wCalc + (calculer ? (etat === 'dive' || etat === 'header' || etat === 'claim' ? 22 : etat === 'hold' ? 6 : 10) : -8) * dt, 0, 1);
+    this.wCalc = saut ? (calculer ? 1 : 0) : clamp(this.wCalc + (calculer ? (etat === 'parade' ? 12 : etat === 'dive' || etat === 'header' || etat === 'claim' ? 22 : etat === 'hold' ? 6 : 10) : -8) * dt, 0, 1);
     // Joie : bras levés ou saut, poing en l'air ; un sur trois fait l'avion tant qu'il court.
     const joie = etat === 'celebrate';
     this.avion = joie && i % 3 === 0 ? saut ? (v > 1.2 ? 1 : 0) : clamp((this.avion ?? 0) + (v > 1.2 ? 4 : -4) * dt, 0, 1) : 0;
@@ -1036,7 +1158,7 @@ export class Humain {
       if (this.avion > 0) { this.calculee(acteur.pose, this.tmp); this.melanger(this.calc, this.tmp, this.avion); }
       this.melanger(out, this.calc, this.wCalc, this.wCalc * (1 - clamp((v - 0.5) / 1.5, 0, 1)));
     } else {
-      if (etat === 'dive' && Math.abs(frame[k + F.AZ]) > 0.5) this.calculee(this.plongeon({ ...acteur.pose }, frame, k), this.calc);
+      if (etat === 'dive' && Math.abs(frame[k + F.AZ]) > 0.5) this.calculee(this.plongeon({ ...acteur.pose }, frame, k, frame[GESTE_AT + i / 11]), this.calc);
       else if (etat === 'slide' || etat === 'fall') this.calculee(this.auSol({ ...acteur.pose }, etat, t, frame[k + F.DUR] || 1), this.calc);
       else if (etat === 'header') this.calculee(this.tete({ ...acteur.pose }, frame, k), this.calc);
       else if (etat === 'claim') this.calculee(this.saisie({ ...acteur.pose }, frame, k), this.calc);
@@ -1065,6 +1187,11 @@ export class Humain {
       this.leverBras(out, 'R', e, this.bras > 0 ? 2.8 : 2.15, 0.2, this.bras > 0 ? 0.12 : 0.3);
     }
 
+    // Un changement : ils se tapent dans la main en se croisant ; le quatrième arbitre tient son panneau au-dessus de la tête.
+    const main = (i === SORTANT || i === frame[SCENE_AT]) && debout ? frame[SCENE_AT + 1] : 0;
+    if (main > 0) this.leverBras(out, frame[SCENE_AT] < 11 ? 'L' : 'R', main * main * (3 - 2 * main), 1.3, 0.3, 0.35);
+    if (i === QUATRIEME) for (const c of COTES) this.leverBras(out, c, 1, 2.5, -0.06, 0.4);
+
     // Au sortir d'un geste au sol, la dernière pose se fond dans la suivante : on le voit se relever.
     if (etat !== this.etatPrec) {
       if (!saut && AU_SOL.has(this.etatPrec)) {
@@ -1081,6 +1208,11 @@ export class Humain {
       this.fondu = Math.max(0, this.fondu - dt / 0.36);
       this.melanger(out, this.avant, this.fondu * this.fondu * (3 - 2 * this.fondu));
     }
+    // Ce qu'il fait vient-il de changer ? Alors un saut de pose est un vrai saut ; en pleine foulée, un genou se plie aussi vite que cela.
+    const fait = `${etat} ${g ? g.etat + g.nom + (g.fini ? 1 : 0) : ''}`; this.depuis = fait === this.faisait ? this.depuis + 1 : 0; this.faisait = fait;
+    const joue = etat !== 'loco' && etat !== 'ready' && frame[k + F.CONTACT] > t;
+    if (RACCORD.duree > 0) this.raccorder(out, dt, saut, this.depuis < (joue ? 2 : 5) ? RACCORD.seuil : RACCORD.plein, joue ? frame[k + F.CONTACT] - t : 9);
+    if (i < 22 && !gardien) this.retenir(out, dt, saut);
     for (let b = 0; b < this.bones.length; b++) this.fin.q[b].copy(out.q[b]);
     this.fin.p.copy(out.p);
 
@@ -1095,6 +1227,7 @@ export class Humain {
     this.root.userData.cap = this.cap;
     const touche = this.preparerTouche(frame, k, dt, !gardien && i < 22 && etat === 'loco' && (!g || g.etat === 'arme' || g.fini), arrive, out);
     this.approche(frame, racineGeste, dt, k, etat === 'header');
+    if (etat === 'dive' && Math.abs(frame[k + F.AZ]) > 0.5) this.tomber(frame[k + F.T], frame[k + F.DUR] || 1, dt); else if (this.retombee) this.lever(dt, saut);
 
     // ---- Appuis : un pied posé ne bouge plus.
     const libre = calculer && etat !== 'hold' || this.fondu > 0.25;
@@ -1152,6 +1285,11 @@ export class Humain {
     else if (racineGeste && g.etat === 'controle' && !g.fini0 && g.age < g.contact + 0.12) this.versBallon(frame, g, g.age, dt);
 
     if (touche) this.toucher(touche, frame, k, dt);
+    if (!gardien) this.elancer(dt, saut, racineGeste && !g.fini && g.etat !== 'arme' && g.etat !== 'mains' && Math.abs((g.etat === 'controle' ? g.age : t) - g.contact + dt / 2) < 1.6 * dt ? this.jambeDuGeste(g) : -1);
+    // Le ballon tout contre une jambe qui ne le joue pas : elle s'en écarte.
+    if (!gardien && !libre) COTES.forEach((c, s) => { if (touche && s === touche.s && touche.w > 0.2 || g && !g.fini && g.etat !== 'arme' && s === this.jambeDuGeste(g)) return; this.eviter(c, s, frame, 1, this.orteil(c, P)); });
+    if (!gardien) this.genoux(dt, saut);
+    if (this.aMesurer.length) { for (const f of this.aMesurer) f(); this.aMesurer.length = 0; }
     if (i < 22 && !gardien && d < 1.6 && etat === 'loco') this.mesurerJambes(frame, touche);
 
     // ---- Les mains vont au ballon : plongeon, arrêt, ballon tenu, touche.
@@ -1159,17 +1297,44 @@ export class Humain {
       // Battu, ou couché dans les pieds quand le ballon part sur le côté : il ne l'a pas.
       const battu = frame[k + F.APPEL] < 1 || (etat === 'dive' && Math.abs(frame[k + F.AZ]) <= 0.5 && vient && Math.abs(vient.cote) > 0.6);
       const couche = etat === 'dive' && Math.abs(frame[k + F.AZ]) <= 0.5 && d < 2.2;
+      const geste = frame[GESTE_AT + i / 11], versDroite = frame[k + F.SIDE] * Math.cos(frame[k + F.FACING]) >= 0;
+      const seul = tenu ? -1 : etat === 'parade' && geste !== GESTE.MAINS ? (versDroite ? 1 : 0) : etat === 'dive' && !couche && (geste === GESTE.BAS || geste === GESTE.HAUT) ? ((geste === GESTE.BAS) === versDroite ? 1 : 0) : -1;
+      if (tenu || couche || etat === 'relance') this.tend.w = 0;
       const lancer = etat === 'relance' && frame[k + F.AY] < 2 ? clamp(t / (frame[k + F.CONTACT] || 0.2), 0, 1) : 0;
       const pied = etat === 'lob' && !tenu && t < (frame[k + F.CONTACT] || 0) && d < 0.95 && frame[BALL_AT + 1] > 0.9 && !frame[BALL_AT + 3] && !frame[BALL_AT + 4] && !frame[BALL_AT + 5] ? tombe(t, dt, frame[k + F.CONTACT]) : -1;
       const vu = this.ballonVu = this.porter(frame, tenu, dt, lancer, frame[k + F.AY], pied, Math.atan2(frame[k + F.AZ], frame[k + F.AX]));
       if (tenu) this.mains(vu, 1, lancer > 0 || etat !== 'hold' || this.prise.t < 0.3 ? 1.75 : 1.3, 1 - clamp((lancer - 0.2) / 0.25, 0, 1));
       else if (etat === 'relance' && frame[k + F.AY] === 2 && t < 0.3) this.mains(vu ? cv(vu) : v3(bx, Math.max(0.2, frame[BALL_AT + 1]), bz), 1 - clamp((t - 0.13) / 0.14, 0, 1), 1.75);      // il accompagne le ballon jusqu'au sol
       else if (couche) this.mains(battu && vient ? this.aCote(vient.p) : v3(bx, Math.max(0.12, frame[BALL_AT + 1]), bz), clamp(t / 0.09, 0, 1) * clamp((0.45 - t) / 0.1, 0, 1), 1.75);      // couché dans les pieds : les mains devant
-      else if (vient && (etat === 'dive' || etat === 'claim' || (g && g.etat === 'mains'))) {
-        // Battu : il tend les bras vers le ballon, qui passe à côté de ses gants sans les toucher.
-        if (battu) this.mains(this.aCote(vient.p), clamp(1 - (vient.dans - 0.04) / 0.2, 0, 1), 1.7);
-        else this.mains(vient.p, clamp(1 - (vient.dans - 0.04) / 0.2, 0, 1), etat === 'dive' || etat === 'claim' ? 1.7 : 1.3);
+      else {
+        // Le ballon arrive : les deux mains, une seule ou la jambe y sont en même temps que lui, puis l'accompagnent un instant.
+        const T = this.tend;
+        // Debout, il ne tend pas les bras vers un tir qui passe hors de sa portée : il va plonger.
+        const aPortee = vient && (Math.abs(vient.cote) < 0.55 * E || Math.hypot(frame[BALL_AT + 3], frame[BALL_AT + 4], frame[BALL_AT + 5]) < 9);
+        if (vient && (etat === 'dive' || etat === 'claim' || etat === 'parade' || (g && g.etat === 'mains' && aPortee))) {
+          T.p.copy(battu ? this.aCote(vient.p) : vient.p).sub(this.root.position); T.qui = seul; T.battu = battu; T.poings = etat === 'claim' && geste === GESTE.POINGS; T.age = 0; T.debout = debout;
+          const pied = etat === 'parade' && (geste === GESTE.PIED || vient.p.y < 0.55); if (pied && !T.pied) T.w = 0;      // des mains au pied : la jambe part de là où elle est
+          T.pied = pied;
+          T.corps = etat === 'parade' && !T.pied && Math.abs(vient.cote) < 0.2 * E;      // sur le buste : il fait barrage, rien ne se tend
+          const w = clamp(1 - (vient.dans - 0.04) / (seul < 0 ? 0.2 : 0.16), 0, 1); T.w = T.pied && !saut ? Math.min(w, T.w + dt / 0.075) : w; T.portee = debout ? 1.3 : 1.7;
+        } else if (T.w > 0) { T.age += dt; if (T.age > 0.04) T.w = Math.max(0, T.w - dt / 0.16); }
+        if (T.w > 0 && !T.corps) {
+          const but = cv(T.p).add(this.root.position), e = T.qui < 0 ? T.w : T.w * T.w * (3 - 2 * T.w), manque = T.qui < 0 ? this.mains(but, e, T.portee, 1, T.poings) : this.tendre(but, e, T.qui, T.pied);
+          // Ce qui manque encore au bout des doigts : le corps s'allonge d'autant, sans bond. Battu, il ne l'aura pas.
+          if (!T.battu && manque && vient && !(T.debout && Math.abs(vient.cote) > 0.5 * E)) { T.manque.copy(this.decal).add(manque); const max = (T.debout ? 0.35 : T.qui < 0 ? 0.45 : 0.58) * E; if (T.manque.length() > max) T.manque.setLength(max); }
+        }
       }
+      if (tenu || couche || this.tend.w <= 0 || this.tend.battu || this.tend.corps) this.tend.manque.set(0, 0, 0);
+      // Aucune main ne va plus vite qu'une vraie main : d'un geste à l'autre, elle s'y rend, elle n'y saute pas.
+      COTES.forEach((c, s) => {
+        const main = this.bones[this.idx[`${c} Hand`]], P = ou(main).sub(this.root.position), av = this.mainsAvant[s];
+        if (!saut && dt > 0 && this.mainsVues) { const pas = cv(P).sub(av), max = VITE_MAIN * (this.tend.battu ? 2 : 1) * dt; if (pas.length() > max) { P.copy(av).add(pas.setLength(max)); this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], main, cv(P).add(this.root.position)); P.copy(ou(main)).sub(this.root.position); } }
+        // Couché, la main repose sur l'herbe, elle n'y entre pas.
+        if (P.y + this.root.position.y < 0.05) { this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], main, cv(P).setY(0.05 - this.root.position.y).add(this.root.position)); P.copy(ou(main)).sub(this.root.position); }
+        av.copy(P);
+      });
+      this.mainsVues = true;
+      this.esquiver(frame, dt, saut, frame[k + F.APPEL] > 0 && frame[k + F.APPEL] < 1 && (etat === 'dive' || etat === 'parade'));
       // Écart entre les mains et le ballon à l'instant de la prise.
       const milieu = COTES.reduce((m, c) => m.add(ou(this.bones[this.idx[`${c} Hand`]]).multiplyScalar(0.5)), v3());
       if (!tenu) this.pres = couche ? milieu.distanceTo(v3(bx, frame[BALL_AT + 1], bz)) : vient ? Math.min(vient.dans < 0.1 ? this.pres ?? 9 : 9, milieu.distanceTo(vient.p)) : 9;
@@ -1246,12 +1411,101 @@ export class Humain {
     // Il se lève d'abord, puis il va au ballon : un pied qui portait le corps ne traîne pas dans l'herbe.
     this.jambe(c, cible.set(P.x + (cible.x - P.x) * e, Math.max(P.y + (cible.y - P.y) * e, this.sol * this.root.scale.x + 0.055 * Math.min(1, e * 12)), P.z + (cible.z - P.z) * e), 1);
     const pied = frame[k + F.PIED];
-    if (pied <= 0 && pied > -dt * 0.75 && !T.mesure) {
+    if (pied <= 0 && pied > -dt * 0.75 && !T.mesure) this.aMesurer.push(() => {
       T.mesure = true;
       const bout = this.orteil(c, v3()), cheville = ou(this.bones[this.idx[`${c} Foot`]]);
       const proche = new THREE.Line3(cheville, bout).closestPointToPoint(ballon, true, v3());
       this.mesures.touches.push(Math.hypot(proche.x - ballon.x, proche.z - ballon.z, proche.y - T.y));
       if (this.mesures.touches.length > 400) this.mesures.touches.shift();
+    });
+  }
+
+  /** Le pied le plus près du ballon ; le droit, sauf si le gauche l'est nettement plus. */
+  plusPres(frame) { const d = COTES.map((c) => { const P = ou(this.bones[this.idx[`${c} Foot`]]); return Math.hypot(P.x - frame[BALL_AT], P.z - frame[BALL_AT + 2]); }); return d[0] < d[1] - 0.15 ? 0 : 1; }
+
+  // Le temps manque : le pied n'attend pas la fin de son élan, il va droit au ballon.
+  presse(c, cible, reste) {
+    const A = this.piedsVus?.[COTES.indexOf(c)]; if (!A?.vu || reste < 0) return false;
+    const T = this.orteil(c, v3()).sub(ou(this.bones[this.idx[`${c} Foot`]])).add(A.p).add(this.root.position);
+    return T.distanceTo(cible) > PIED.presse * reste;
+  }
+
+  // Un pied s'élance : il prend de la vitesse, il ne se retrouve pas au ballon d'une image à l'autre.
+  elancer(dt, saut, frappe) {
+    const L = this.piedsVus ??= COTES.map(() => ({ p: new THREE.Vector3(), d: new THREE.Vector3(), v: 0, vu: false }));
+    COTES.forEach((c, s) => {
+      const A = L[s], os = this.bones[this.idx[`${c} Foot`]], P = ou(os).sub(this.root.position);
+      // Un pied posé reste où il est.
+      if (this.verrou[s]?.actif && !saut && dt > 0 && P.distanceTo(A.p) < 13 * dt) { A.d.copy(P).sub(A.p).divideScalar(dt); A.v = Math.min(A.d.length(), PIED.libre); A.d.setLength(A.v); A.p.copy(P); return; }
+      if (saut || !A.vu) { A.p.copy(P); A.d.set(0, 0, 0); A.v = 0; A.vu = true; return; }
+      if (!(dt > 0)) return;
+      const pas = cv(P).sub(A.p), l = pas.length(), max = (s === frappe ? PIED.frappe : Math.min(PIED.vite, Math.max(A.v, PIED.libre) + PIED.elan * dt)) * dt;
+      // Ni trop vite, ni demi-tour sur place : il freine avant de repartir.
+      const avant = A.d.multiplyScalar(dt), vire = s === frappe ? 9 : cv(pas).sub(avant).length() / (PIED.vire * dt * dt);
+      if (l > max) pas.multiplyScalar(max / l);
+      if (s !== frappe && vire > 1) pas.sub(avant).setLength(Math.min(pas.length(), PIED.vire * dt * dt)).add(avant);
+      if (l > max || s !== frappe && vire > 1) {
+        const T = this.orteil(c, v3()), but = cv(pas).add(A.p).add(this.root.position); but.y = Math.max(but.y, Math.min(ou(os).y, 0.07));
+        this.jambe(c, T.add(but).sub(ou(os)), 1); P.copy(ou(os)).sub(this.root.position);
+      }
+      A.d.copy(P).sub(A.p).divideScalar(dt); A.v = A.d.length(); A.p.copy(P);
+    });
+  }
+
+  // Le pied passe sous la hanche : le genou ne se retourne pas d'une image à l'autre, il pivote autour de la jambe, qui garde ses deux bouts.
+  genoux(dt, saut) {
+    const L = this.genouxVus ??= COTES.map(() => new THREE.Vector3());
+    COTES.forEach((c, s) => {
+      const cuisse = this.bones[this.idx[`${c} Thigh`]], mollet = this.bones[this.idx[`${c} Calf`]], pied = this.bones[this.idx[`${c} Foot`]], H = ou(cuisse), K = ou(mollet), u = ou(pied).sub(H).normalize();
+      if (!saut && dt > 0 && this.genouxLa) {
+        const perp = (p) => { const w = cv(p).sub(H); return w.addScaledVector(u, -w.dot(u)); }, a = perp(cv(L[s]).add(this.root.position)), b = perp(K), rayon = b.length(), permis = PIED.genou * dt / Math.max(rayon, 0.05);
+        if (rayon > 0.02 && a.length() > 0.02 && permis < Math.PI) {
+          const angle = Math.atan2(cv(b).cross(a).dot(u), b.dot(a));      // de là où il est vers là où il était
+          if (Math.abs(angle) > permis) {
+            const assiette = tourne(pied), monde = axe(u, angle - Math.sign(angle) * permis).multiply(tourne(cuisse));
+            cuisse.quaternion.copy(tourne(cuisse.parent).invert().multiply(monde)); cuisse.suivre(this.root.scale.x);
+            pied.quaternion.copy(tourne(mollet).invert().multiply(assiette)); pied.suivre(this.root.scale.x);
+          }
+        }
+      }
+      L[s].copy(ou(mollet)).sub(this.root.position);
+    });
+    this.genouxLa = true;
+  }
+
+  // Gardien battu : ni une jambe ni un bras ne reste sur la route du ballon. Chaque membre s'en écarte juste assez, par le plus court, puis revient.
+  esquiver(frame, dt, saut, battu) {
+    const L = this.esquives ??= [0, 1, 2, 3].map(() => ({ e: new THREE.Vector3(), av: new THREE.Vector3(), vu: false })), B = BALL_AT;
+    for (let n = 0; n < 4; n++) {
+      const M = L[n], e = M.e, c = COTES[n & 1], bras = n > 1, A = ou(this.bones[this.idx[`${c} ${bras ? 'Forearm' : 'Calf'}`]]), Z = ou(this.bones[this.idx[`${c} ${bras ? 'Hand' : 'Foot'}`]]), but = v3(), T = v3(), loin = bras ? ESQUIVE.main : ESQUIVE.rayon, ras = loin - ESQUIVE.jeu;
+      // Le bras compte avec ses doigts, dans le prolongement ; `levier` : de combien leur bout avance quand la main avance de 1.
+      const levier = bras ? 1 + DOIGTS / (A.distanceTo(Z) || 1) : 1, pointer = () => T.copy(Z).sub(A).multiplyScalar(levier).add(A);
+      pointer();
+      if (saut) { e.set(0, 0, 0); M.vu = false; }
+      const w = v3(frame[B + 3], frame[B + 4], frame[B + 5]); if (M.vu && dt > 0) w.sub(cv(Z).sub(M.av).divideScalar(dt)); M.av.copy(Z); M.vu = dt > 0 || M.vu;      // le ballon, vu de cette main ou de ce pied
+      if (!battu && e.lengthSq() < 1e-6) { e.set(0, 0, 0); continue; }
+      if (battu) {
+        const w2 = w.lengthSq() || 1, ux = T.x - A.x, uy = T.y - A.y, uz = T.z - A.z, l2 = ux * ux + uy * uy + uz * uz || 1; let pres = loin, bout = 1;
+        for (let q = -1; q <= 6; q++) {      // du ballon d'il y a un instant à celui de tout à l'heure
+          const s = q < 0 ? -0.0125 : q * ESQUIVE.devant / 6, x = frame[B] + w.x * s, y = frame[B + 1] + HAUT_VU + w.y * s, z = frame[B + 2] + w.z * s;
+          const u = clamp(((x - A.x) * ux + (y - A.y) * uy + (z - A.z) * uz) / l2, 0, 1), dx = A.x + ux * u - x, dy = A.y + uy * u - y, dz = A.z + uz * u - z, d = Math.hypot(dx, dy, dz);
+          if (d < pres) { const f = (dx * w.x + dy * w.y + dz * w.z) / w2; but.set(dx - w.x * f, dy - w.y * f, dz - w.z * f); bout = clamp(u * levier, 0.4, 1.2); pres = d; }      // de côté : on s'écarte de sa route, pas le long d'elle
+        }
+        if (pres < loin) { const l = but.length(); if (frame[B + 1] < 0.3) but.y = Math.abs(but.y) + 0.05; if (but.lengthSq() < 1e-4) but.set(0, 1, 0); but.setLength(Math.max(0, loin - l) / bout); }      // ballon au sol : par-dessus
+      }
+      const pas = cv(but).sub(e), max = (but.lengthSq() > e.lengthSq() ? ESQUIVE.vite : ESQUIVE.retour) * dt; if (pas.length() > max) pas.setLength(max); e.add(pas);
+      const aller = (x, y, z) => { if (bras) this.membre(this.bones[this.idx[`${c} UpperArm`]], this.bones[this.idx[`${c} Forearm`]], this.bones[this.idx[`${c} Hand`]], v3(Z.x + x, Math.max(0.05, Z.y + y), Z.z + z)); else { const P = this.orteil(c, v3()); this.jambe(c, v3(P.x + x, Math.max(0.055, P.y + y), P.z + z), 1); } ou(this.bones[this.idx[`${c} ${bras ? 'Forearm' : 'Calf'}`]], A); ou(this.bones[this.idx[`${c} ${bras ? 'Hand' : 'Foot'}`]], Z); pointer(); };
+      if (e.lengthSq() >= 1e-6) aller(e.x, e.y, e.z);
+      // S'il y est encore : il passe juste à côté, quoi qu'il arrive. C'est le ballon de cette image-ci, d'un bout à l'autre.
+      for (let tour = 0; battu && tour < 4; tour++) {
+        const ux = T.x - A.x, uy = T.y - A.y, uz = T.z - A.z, l2 = ux * ux + uy * uy + uz * uz || 1, d = v3(); let pres = ras, bout = 1;
+        for (let q = 0; q < 5; q++) {
+          const s = q / 4 * dt, x = frame[B] - frame[B + 3] * s, y = frame[B + 1] + HAUT_VU, z = frame[B + 2] - frame[B + 5] * s, u = clamp(((x - A.x) * ux + (y - A.y) * uy + (z - A.z) * uz) / l2, 0, 1), dx = A.x + ux * u - x, dy = A.y + uy * u - y, dz = A.z + uz * u - z, l = Math.hypot(dx, dy, dz);
+          if (l < pres) { pres = l; bout = clamp(u * levier, 0.4, 1.2); d.set(dx, dy, dz); }
+        }
+        if (pres >= ras) break;
+        if (pres < 0.01) d.set(0, 1, 0); d.setLength((ras - pres + 0.01) / bout); e.add(d); aller(d.x, d.y, d.z);
+      }
     }
   }
 
@@ -1281,7 +1535,7 @@ export class Humain {
     COTES.forEach((c, s) => {
       // La jambe qui joue le ballon le touche : c'est voulu.
       if (touche && s === touche.s && touche.w > 0.2) return;
-      if (this.geste && s === this.gestes[this.geste.nom].pied && this.geste.etat !== 'arme') return;
+      if (this.geste && s === this.jambeDuGeste(this.geste) && this.geste.etat !== 'arme') return;
       const G = ou(this.bones[this.idx[`${c} Calf`]]), A = ou(this.bones[this.idx[`${c} Foot`]]), T = this.orteil(c, v3());
       const d = Math.min(new THREE.Line3(G, A).closestPointToPoint(b, true, v3()).distanceTo(b), new THREE.Line3(A, T).closestPointToPoint(b, true, v3()).distanceTo(b));
       const M = this.mesures.jambes;
@@ -1295,23 +1549,28 @@ export class Humain {
     const w = ecart < 0 ? clamp(1 + ecart / 0.1, 0, 1) : clamp(1 - ecart / 0.09, 0, 1);
     const cle = `${g.nom}:${g.contact}`;
     if (this.chute) { this.ballonContact.copy(this.chute.bout); this.clePrec = cle; }       // il dégage : le ballon l'attend au bout de sa chute
-    else if (ecart <= 0.001 || this.clePrec !== cle) { this.ballonContact.set(frame[BALL_AT], frame[BALL_AT + 1], frame[BALL_AT + 2]); this.clePrec = cle; }
+    else if (ecart <= 0.001 || this.clePrec !== cle) {
+      // À l'image du contact, le ballon est peut-être déjà parti : le pied frappe là où il était, il ne court pas derrière.
+      const B = v3(frame[BALL_AT], frame[BALL_AT + 1], frame[BALL_AT + 2]), V = this.vBallon ??= new THREE.Vector3();
+      if (this.clePrec === cle && dt > 0 && ecart > -dt * 0.75 && B.distanceTo(cv(this.ballonContact).addScaledVector(V, dt)) > 0.2) this.ballonContact.addScaledVector(V, dt * 0.5); else this.ballonContact.copy(B);
+      V.set(frame[BALL_AT + 3], frame[BALL_AT + 4], frame[BALL_AT + 5]); this.clePrec = cle;
+    }
     if (!(w > 0)) return;
     const ballon = this.ballonContact;
     const P = this.orteil(c, v3());
-    if (Math.hypot(ballon.x - P.x, ballon.z - P.z) > 1 || ballon.y > 1.2) return;
+    if (Math.hypot(ballon.x - P.x, ballon.z - P.z) > (ecart <= dt * 0.75 ? 1.4 : 1) || ballon.y > 1.2) return;      // jambe armée loin derrière : elle part quand même
     // Le bout du pied vise le bord du ballon, du côté d'où il vient.
     const vers = v3(P.x - ballon.x, 0, P.z - ballon.z);
     if (vers.lengthSq() < 1e-6) vers.set(0, 0, 1);
     const cible = vers.normalize().multiplyScalar(0.075).add(ballon);
     cible.y = Math.max(0.03, ballon.y - 0.03);
-    this.jambe(c, cible, w);
-    if (Math.abs(ecart) <= Math.max(dt, 0.0001) * 0.75) {
+    this.jambe(c, cible, this.presse(c, cible, -ecart) ? 1 : w);
+    if (Math.abs(ecart) <= Math.max(dt, 0.0001) * 0.75) this.aMesurer.push(() => {
       const bout = this.orteil(c, v3());
       const cheville = ou(this.bones[this.idx[`${c} Foot`]]);
       const proche = new THREE.Line3(cheville, bout).closestPointToPoint(ballon, true, v3());
       this.mesures.contacts.push({ geste: g.nom, pied: proche.distanceTo(ballon), bout: bout.distanceTo(ballon) });
       if (this.mesures.contacts.length > 50) this.mesures.contacts.shift();
-    }
+    });
   }
 }

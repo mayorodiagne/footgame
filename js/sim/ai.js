@@ -87,8 +87,8 @@ export function updateAI(m) {
       else holdSpot(m, p);
     } else if (phase === 'goal') {
       celebrate(m, p);
-    } else if (phase === 'dead') {
-      idleDrift(m, p);
+    } else if (phase === 'dead' || phase === 'change') {
+      if (!m.banc.scene || m.banc.scene.pid !== p.id) idleDrift(m, p);
     } else { p.mx = 0; p.mz = 0; }
   }
   if (phase === 'play') { crowdControl(m, 0); crowdControl(m, 1); }

@@ -9,6 +9,7 @@ import { clamp, len, lerp } from '../core/math.js';
 import { PRED_N, PRED_DT } from './match.js';
 import { assignSeat } from './control.js';
 import { inOwnBox, plonger } from './keeper.js';
+import { aLaMain } from './parades.js';
 import { sauter, seCoucher } from './sortie.js';
 import { doTackle } from './actions.js';
 import { liberer } from './partenaire.js';
@@ -60,6 +61,7 @@ export function piloterGardien(m, seat, k, input, ix, iz, plonge) {
     return;
   }
   const cote = Math.sign(iz), ecart = (c.z - k.z) * cote, vient = c.t < 1.2 && ecart > 0;
+  if (vient && aLaMain(m, k, cote, c)) return;      // de tout près : handball, pied ou bloc
   // Le ballon vient de ce côté : le jeu règle l'élan pour que les gants y soient en même temps que lui. Sinon, il plonge de tout son long.
   plonger(m, k, cote, vient ? ecart : 9, vient ? c.t : 0.5, vient ? c.y : 0.6);
   k.gk.cote = cote;

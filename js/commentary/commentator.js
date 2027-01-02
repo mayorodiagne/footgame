@@ -1,10 +1,12 @@
 // Mise en scène des commentaires : des événements du match vers une file de priorités.
 // Les deux voix ne parlent jamais en même temps ; une phrase dépassée est abandonnée.
 // Ne dépend ni du navigateur ni de la simulation : testable hors écran.
-import { PHRASES, SPEAKERS, NEEDS } from './phrases.js';
+import { PHRASES, SPEAKERS, NEEDS, SECOURS, GESTES } from './phrases.js';
 import { observe, describeShot, facts } from './facts.js';
 import { Rng } from '../core/rng.js';
 import { GOAL_FLAGS } from '../sim/rules.js';
+import { personne } from '../sim/banc.js';
+import { barres } from '../sim/forme.js';
 
 const NUMBERS = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize'];
 const word = (n) => NUMBERS[n] ?? String(n);
@@ -18,10 +20,11 @@ const cap = (s) => s[0].toUpperCase() + s.slice(1);
 // Pas d'élision devant le h : on dit « de Hernandez ».
 const elide = (name) => (/^[aeiouyàáâäéèêëíîïóôöúûü]/i.test(name) ? `d'${name}` : `de ${name}`);
 
-export function buildVars(players, { player, other, keeper, team, s0 = 0, s1 = 0, minute }) {
+/** `qui(place)` : la personne dont on parle, si ce n'est pas forcément celle qui occupe la place maintenant. */
+export function buildVars(players, { player, other, keeper, team, s0 = 0, s1 = 0, minute, qui = (i) => players[i] }) {
   const v = {};
-  const p = player >= 0 ? players[player] : null;
-  const q = other >= 0 ? players[other] : null;
+  const p = player >= 0 ? qui(player) : null;
+  const q = other >= 0 ? qui(other) : null;
   const g = keeper >= 0 ? players[keeper] : null;
   if (p) { v.j = p.call; v.de_j = elide(p.call); v.pj = [p.first, p.last].filter(Boolean).join(' '); }
   if (q) { v.j2 = q.call; v.de_j2 = elide(q.call); }
@@ -68,6 +71,7 @@ const OUTDATED_BY = {
   advantage: ['shot', 'goal', 'foul', 'interception'],
   halftime: ['period'],
   disallowed: ['shot', 'goal'],
+  change: ['shot', 'goal', 'foul', 'penalty'], changes: ['shot', 'goal', 'foul', 'penalty'],
   goalReaction: ['shot', 'goal', 'miss', 'save', 'corner', 'foul', 'halftime', 'fulltime', 'disallowed'],
   soGoal: ['taken'], soSave: ['taken'], soMiss: ['taken'],
   fulltimeWin: [], fulltimeDraw: [], soEnd: [], extratime: ['shot'], shootout: ['shot'],
@@ -104,6 +108,7 @@ export class Commentator {
     this.match = match;
     this.queue = [];
     this.current = null;
+    this.entrees = 0; this.entreeStep = this.entreeTeam = -1;
     this.used = new Map();
     this.time = 0;
     this.lastEnd = -10;
@@ -119,6 +124,8 @@ export class Commentator {
     this.momentum = [0, 0];
     this.lastMomentum = -40;
     this.lateDone = false;
+    this.entrees = 0;             // changements annoncés à cet arrêt du jeu
+    this.lastFatigue = -200;
     this.started = false;
     this.afterGoal = false;
     this.carrier = -1;
@@ -143,6 +150,8 @@ export class Commentator {
       const heard = valid.filter((i) => this.backend.voiced(who, fill(pool[i], vars)));
       if (heard.length) valid = heard;
     }
+    const noms = valid.filter((i) => !SECOURS.has(pool[i]));
+    if (noms.length && (!this.backend.voiced || valid.some((i) => !SECOURS.has(pool[i]) && this.backend.voiced(who, fill(pool[i], vars))))) valid = noms;
     let options = [], least = Infinity;
     for (const i of valid) {
       const n = count.get(i) || 0;
@@ -150,6 +159,8 @@ export class Commentator {
       if (n === least) options.push(i);
     }
     if (!options.length) return null;
+    const gestes = options.filter((i) => GESTES.has(NEEDS[pool[i]]));
+    if (gestes.length) options = gestes;
     const i = options[this.rng.int(options.length)];
     count.set(i, least + 1);
     return { template: pool[i], text: fill(pool[i], vars) };
@@ -241,7 +252,9 @@ export class Commentator {
     this.context = { e: { ...e }, seen: observe(m, e, this.shot) };
     const rng = this.rng;
     const keeper = (t) => (t === 0 || t === 1 ? t * 11 : -1);
-    const vars = (extra = {}) => buildVars(m.players, { player: e.player, other: e.other, team: e.team, s0: e.s0, s1: e.s1, minute: e.minute, ...extra });
+    // Un carton et un changement peuvent tomber au même instant : on nomme celui de l'action, pas celui qui vient d'entrer à sa place.
+    const qui = (i) => (i === e.player && e.qui >= 0 ? personne(m, e.qui) : i === e.other && e.qui2 >= 0 ? personne(m, e.qui2) : m.players[i]);
+    const vars = (extra = {}) => buildVars(m.players, { qui, player: e.player, other: e.other, team: e.team, s0: e.s0, s1: e.s1, minute: e.minute, ...extra });
     const meta = { seq: e.seq, type: e.type, player: e.player, other: e.other, team: e.team, s0: e.s0, s1: e.s1 };
     const silent = this.time - this.lastEnd;
     const idle = !this.current && silent > 1.6;
@@ -396,6 +409,25 @@ export class Commentator {
         this.say('red', 'com', 86, 4, vars(), meta);
         this.say('red', 'cons', 72, 7, vars(), meta, 0.4);
         break;
+      case 'change': {
+        this.carrier = -1;            // cet emplacement a changé de joueur : d'autres sons à préparer
+        this.entrees = this.entreeStep === e.step ? this.entrees + 1 : 1; this.entreeStep = e.step;
+        if (this.entrees > 1) {
+          this.queue = this.queue.filter((q) => q.category !== 'change' && q.category !== 'changes');
+          // Des deux côtés à la fois : aucune équipe n'est citée.
+          this.say('changes', 'com', 46, 3, vars({ player: -1, team: this.entreeTeam === e.team ? e.team : -1 }), meta, 0.15);
+          if (rng.chance(0.5)) this.say('changes', 'cons', 22, 5, vars({ player: -1, team: -1 }), meta, 0.5);
+          if (this.entreeTeam !== e.team) this.entreeTeam = -1;
+          break;
+        }
+        this.entreeTeam = e.team;
+        const sort = personne(m, e.value), v = vars();
+        v.j2 = sort.call; v.de_j2 = elide(sort.call);
+        this.anticipate(['change'], 'com', v);
+        this.say('change', 'com', 46, 3, v, meta, 0.15);
+        if (rng.chance(0.55)) this.say('change', 'cons', 22, 5, v, meta, 0.6);
+        break;
+      }
       case 'offside':
         this.say('offside', 'com', 42, 2, vars(), meta);
         if (rng.chance(0.4)) this.say('offside', 'cons', 22, 4.5, vars(), meta, 0.6);
@@ -489,6 +521,11 @@ export class Commentator {
       this.lateDone = true;
       this.say('lateMatch', 'com', 26, 2.5, v, meta);
       this.say('lateMatch', 'cons', 16, 4, v, meta, 0.4);
+    } else if (minute >= 60 && m.fatigue && this.time - this.lastFatigue > 60 && m.players.filter((p) => !p.sentOff && barres(p) === 1).length >= 3) {
+      this.lastFatigue = this.time;
+      const d = rng.chance(0.5);
+      this.say('fatigue', d ? 'com' : 'cons', 17, 2.5, v, meta);
+      if (d) this.say('fatigue', 'cons', 13, 5, v, meta, 0.4);
     } else if (gap > 5 && this.time - this.lastMomentum > 28) {
       this.lastMomentum = this.time;
       this.say('momentumHigh', 'com', 22, 2, v, meta);

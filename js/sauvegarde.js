@@ -6,9 +6,11 @@ import { Ball } from './sim/ball.js';
 import { Match } from './sim/match.js';
 import { assignSeat, bestSwitch } from './sim/control.js';
 import { RESTART_CODE, setPiece, shootoutWinner, finirTirs, tirSuivant } from './sim/rules.js';
+import { GENS, bancLisible, photoBanc, remettreBanc } from './sim/banc.js';
+import { user } from './sim/forme.js';
 
-export const FORMAT = 1;                // à changer dès que cette photo change : une ancienne est alors ignorée
-const JOUEUR = ['stamina', 'essouffle', 'yellow', 'sentOff', 'goals', 'assists', 'shots', 'onTarget', 'passOk', 'tackles', 'saves', 'fouls'];
+export const FORMAT = 2;                // à changer dès que cette photo change : une ancienne est alors ignorée
+const JOUEUR = ['stamina', 'essouffle', 'yellow', 'sentOff', 'goals', 'assists', 'shots', 'onTarget', 'passOk', 'tackles', 'saves', 'fouls', 'energie'];
 const REGLAGES = ['difficulty', 'duration', 'offside', 'drawRule', 'weather', 'night', 'shootoutOnly'];
 const FIN = [0, 45, 90, 105, 120, 120];
 const borne = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -35,7 +37,8 @@ function remise(m) {
   if (m.period === 5) return { type: 'tirs', team: m.so.turn, x: 0, z: 0, indirect: false };
   if (m.phase === 'halftime') return { type: 'halftime', team: 0, x: 0, z: 0, indirect: false };
   if (m.phase === 'goal') return { type: 'kickoff', team: 1 - m.goalTeam, x: 0, z: 0, indirect: false };
-  if (m.phase === 'dead') { const { type, team, x, z, indirect } = m.next; return { type, team, x: borne(x, -HALF_L, HALF_L), z: borne(z, -HALF_W, HALF_W), indirect }; }
+  // Pendant la scène d'un changement, la remise attend aussi : les joueurs sont déjà échangés, on repart d'elle.
+  if (m.phase === 'dead' || m.phase === 'change') { const { type, team, x, z, indirect } = m.next; return { type, team, x: borne(x, -HALF_L, HALF_L), z: borne(z, -HALF_W, HALF_W), indirect }; }
   if (m.phase === 'setpiece') { const { type, team, x, z, indirect } = m.sp; return { type, team, x, z, indirect, prete: true }; }
   // Penalty tiré, que personne d'autre n'a encore touché : à retirer tant qu'il va au but ; à côté, c'est un six mètres ; sur le poteau, le jeu continue.
   const r = m.restart;
@@ -71,6 +74,7 @@ export function photographier(m) {
     score: [...m.score], period: m.period, clock: m.clock, added: m.added, stoppage: m.stoppage, minute: m.minute(), premier: m.firstKickoff,
     stats: m.stats.map((s) => ({ ...s })), buteurs: m.scorers.map((s) => ({ ...s })), cartons: [...m.cards],
     joueurs: m.players.map((p) => JOUEUR.map((k) => (typeof p[k] === 'number' ? Math.round(p[k] * 1000) / 1000 : p[k]))),
+    banc: photoBanc(m),
     tirs: m.period === 5 ? seance(m) : null,
     remise: remise(m),
   };
@@ -78,6 +82,13 @@ export function photographier(m) {
 
 const nombre = (v, a, b) => typeof v === 'number' && v >= a && v <= b, entier = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
 const deux = (L, f) => Array.isArray(L) && L.length === 2 && L.every(f);
+
+/** Une photo d'avant les changements (format 1) se reprend aussi : les onze sont là, et l'énergie est celle d'un joueur moyen à cette minute. */
+export function moderniser(e) {
+  if (e?.v !== 1 || !Array.isArray(e.joueurs) || !Array.isArray(e.buteurs)) return e;
+  const reste = 1 - 0.36 * borne(e.minute / 90, 0, 1.4);
+  return { ...e, v: FORMAT, banc: null, joueurs: e.joueurs.map((p, i) => [...p, i % 11 ? Math.round(reste * 1000) / 1000 : 0.97]), buteurs: e.buteurs.map((s) => ({ ...s, qui: Math.floor(s.pid / 11) * GENS + (s.pid % 11) })) };
+}
 
 /** Une photo abîmée, ou d'une autre version du jeu, ne se reprend pas. `connue` : cette équipe est-elle là ? */
 export function lisible(e, connue = () => true) {
@@ -89,9 +100,10 @@ export function lisible(e, connue = () => true) {
       && Array.isArray(e.humains) && e.humains.length <= 2 && e.humains.every((h) => entier(h.team, 0, 1))
       && deux(e.score, (n) => entier(n, 0, 99)) && entier(e.period, 1, 5) && nombre(e.clock, 0, 140 * 60) && entier(e.added, 0, 9) && nombre(e.stoppage, 0, 1e5) && entier(e.minute, 1, 140) && entier(e.premier, 0, 1)
       && deux(e.stats, (s) => modele.every((k) => nombre(s[k], 0, 1e6)))
-      && Array.isArray(e.buteurs) && e.buteurs.every((s) => entier(s.team, 0, 1) && entier(s.pid, 0, 21) && entier(s.minute, 1, 140) && typeof s.own === 'boolean') && [0, 1].every((t) => e.buteurs.filter((s) => s.team === t).length === e.score[t])
+      && Array.isArray(e.buteurs) && e.buteurs.every((s) => entier(s.team, 0, 1) && entier(s.pid, 0, 21) && entier(s.qui, 0, 2 * GENS - 1) && Math.floor(s.qui / GENS) === Math.floor(s.pid / 11) && entier(s.minute, 1, 140) && typeof s.own === 'boolean') && [0, 1].every((t) => e.buteurs.filter((s) => s.team === t).length === e.score[t])
       && Array.isArray(e.cartons) && e.cartons.every((i) => entier(i, 0, 21))
-      && Array.isArray(e.joueurs) && e.joueurs.length === 22 && e.joueurs.every((p) => Array.isArray(p) && p.length === JOUEUR.length && p.every((v, i) => (i === 1 || i === 3 ? typeof v === 'boolean' : nombre(v, 0, i ? 1e5 : 1))))
+      && Array.isArray(e.joueurs) && e.joueurs.length === 22 && e.joueurs.every((p) => Array.isArray(p) && p.length === JOUEUR.length && p.every((v, i) => (i === 1 || i === 3 ? typeof v === 'boolean' : nombre(v, 0, i && i < JOUEUR.length - 1 ? 1e5 : 1))))
+      && (e.banc === null || bancLisible(e.banc))
       && (r.type in RESTART_CODE || r.type === 'halftime' || r.type === 'tirs') && (r.type === 'tirs') === (e.period === 5) && !(r.type === 'halftime' && e.period > 3)
       && entier(r.team, 0, 1) && nombre(r.x, -HALF_L, HALF_L) && nombre(r.z, -HALF_W, HALF_W) && typeof r.indirect === 'boolean'
       && (e.period !== 5 || (deux(T.score, (n) => entier(n, 0, 99)) && deux(T.taken, (n) => entier(n, 0, 99)) && deux(T.results, (L) => Array.isArray(L) && L.every((v) => v === 0 || v === 1)) && [0, 1].every((t) => T.results[t].length === T.taken[t] && T.results[t].reduce((a, v) => a + v, 0) === T.score[t]) && entier(T.turn, 0, 1) && entier(T.first, 0, 1)));
@@ -104,9 +116,11 @@ export function reprendre(config, e) {
   m.score = [...e.score]; m.period = e.period; m.clock = e.clock; m.added = e.added; m.stoppage = e.stoppage; m.firstKickoff = e.premier;
   m.stats.forEach((s, t) => Object.assign(s, e.stats[t]));
   m.scorers = e.buteurs.map((s) => ({ ...s })); m.cards.push(...e.cartons);
+  if (e.banc) remettreBanc(m, e.banc);
   const forme = () => m.players.forEach((p, i) => { p.stamina = e.joueurs[i][0]; p.essouffle = e.joueurs[i][1]; });
   m.players.forEach((p, i) => {
     JOUEUR.forEach((k, j) => { p[k] = e.joueurs[i][j]; });
+    user(m, p);
     if (p.sentOff) { p.x = (p.team === 0 ? -1 : 1) * 8; p.z = HALF_W + 6; p.vx = p.vz = 0; p.action = ACT.NONE; }
   });
   for (const s of m.seats) if (m.players[s.pid].sentOff) { const n = bestSwitch(m, s, true); if (n >= 0) assignSeat(m, s, n); }

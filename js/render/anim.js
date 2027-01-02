@@ -8,7 +8,8 @@
 // `onContact(i, état)` est appelé à l'image où le pied (ou la tête) touche le ballon.
 import { ACT } from '../sim/constants.js';
 import { strideLength } from '../sim/match.js';
-import { N_ACTORS, STRIDE, BALL_AT, F } from './snapshot.js';
+import { GESTE } from '../sim/parades.js';
+import { N_ACTORS, STRIDE, BALL_AT, F, GESTE_AT } from './snapshot.js';
 import { corps, corpsMarche, elanMarche, force, foulesFigurine, lireFigurine } from './foulee.js';
 
 export const HIP = 0.93;
@@ -18,18 +19,18 @@ const UPPER = ['lean', 'nod', 'tete', 'twist', 'shL', 'shR', 'shLX', 'shRX', 'el
 export const JOINTS = [...LOWER, ...UPPER];
 const ANGLES = new Set(['roll', 'pitch', 'yaw']);
 
-export const STATE_NAMES = ['loco', 'ready', 'pass', 'shot', 'lob', 'volley', 'tackle', 'slide', 'fall', 'header', 'skill', 'dive', 'hold', 'throw', 'celebrate', 'deject', 'shoulder', 'claim', 'relance', 'feinte'];
+export const STATE_NAMES = ['loco', 'ready', 'pass', 'shot', 'lob', 'volley', 'tackle', 'slide', 'fall', 'header', 'skill', 'dive', 'hold', 'throw', 'celebrate', 'deject', 'shoulder', 'claim', 'relance', 'feinte', 'parade'];
 const S = Object.fromEntries(STATE_NAMES.map((n, i) => [n, i]));
 const OF_ACTION = {
   [ACT.PASS]: S.pass, [ACT.SHOOT]: S.shot, [ACT.LOB]: S.lob, [ACT.VOLLEY]: S.volley, [ACT.TACKLE]: S.tackle, [ACT.SLIDE]: S.slide,
   [ACT.FALL]: S.fall, [ACT.HEADER]: S.header, [ACT.SKILL]: S.skill, [ACT.DIVE]: S.dive, [ACT.HOLD]: S.hold, [ACT.THROW]: S.throw,
   [ACT.CELEBRATE]: S.celebrate, [ACT.DEJECT]: S.deject, [ACT.SHOULDER]: S.shoulder,
-  [ACT.CLAIM]: S.claim, [ACT.RELANCE]: S.relance, [ACT.FEINTE]: S.feinte,
+  [ACT.CLAIM]: S.claim, [ACT.RELANCE]: S.relance, [ACT.FEINTE]: S.feinte, [ACT.PARADE]: S.parade,
 };
 // États qui ont une image de contact avec le ballon.
 const BALL_STATES = new Set([S.pass, S.shot, S.lob, S.volley, S.header]);
 // Durée du fondu à l'entrée de chaque état (s). Court pour les gestes qui doivent se voir de suite.
-const FADE = { loco: 0.18, ready: 0.14, pass: 0.07, shot: 0.08, lob: 0.08, volley: 0.07, tackle: 0.07, slide: 0.09, fall: 0.1, header: 0.09, skill: 0.08, dive: 0.06, claim: 0.08, relance: 0.09, feinte: 0.07, hold: 0.14, throw: 0.12, celebrate: 0.2, deject: 0.2, shoulder: 0.1 };
+const FADE = { loco: 0.18, ready: 0.14, pass: 0.07, shot: 0.08, lob: 0.08, volley: 0.07, tackle: 0.07, slide: 0.09, fall: 0.1, header: 0.09, skill: 0.08, dive: 0.06, claim: 0.08, relance: 0.09, feinte: 0.07, parade: 0.05, hold: 0.14, throw: 0.12, celebrate: 0.2, deject: 0.2, shoulder: 0.1 };
 
 // Touche : le ballon est immobile au-dessus du joueur, qui le tient à deux mains avant de le lancer.
 export function tientTouche(frame, k, i) {
@@ -209,23 +210,65 @@ function skill(s, c) {
   s.shLX = -0.8; s.shRX = 0.8; s.y = HIP - 0.08;
 }
 
+/** L'heure annoncée du ballon ne recule pas de plus que cela (s) : s'il ralentit d'un coup, c'est qu'il a été touché, et le corps n'a plus rien à attendre en l'air. */
+export const RECUL = 0.06;
+/** Quand le corps est au plus haut (s), pour un ballon qui arrive à `quand`. */
+export const sommet = (quand, tot = 0.22) => Math.max(tot, Math.min(0.48, quand));
+/** Le vol d'un plongeon : où en est l'envol (0 à 1), puis la chute (0 à 1). Le corps est au plus haut quand le ballon arrive (`quand`, s), puis il
+ * tombe comme un corps tombe : jamais suspendu, et posé avant de commencer à se relever. `haut` : de combien il tombe (m). */
+export function vol(t, dur, quand, haut, tot) {
+  const u = (a, b) => { const x = clamp01((t - a) / (b - a)); return x * x * (3 - 2 * x); }, haute = sommet(quand, tot), chute = Math.min(1.2 * Math.sqrt(2 * Math.max(haut, 0.08) / 9.81), dur * 0.77 - haute);
+  return [u(0.05, haute), u(haute - 0.02, haute + Math.max(chute, 0.2))];
+}
+/** Dans combien de temps le ballon sera à hauteur du gardien qui plonge ; -1 s'il ne vient pas. */
+export function ballonDans(frame, x, z, cap) { const c = Math.cos(cap), n = Math.sin(cap), v = -(frame[BALL_AT + 3] * c + frame[BALL_AT + 5] * n), d = (frame[BALL_AT] - x) * c + (frame[BALL_AT + 2] - z) * n - 0.3; return v < 3 || d < -0.3 ? -1 : Math.max(0, d / v); }
+
 // Plongeon : le corps bascule du côté visé, bras tendus.
 function dive(s, c) {
   const t = clamp01(c.t / c.dur);
   const side = c.side * Math.cos(c.facing);
   const e = Math.min(1, c.t / 0.24);
-  const land = t > 0.55 ? Math.min(1, (t - 0.55) / 0.2) : 0;
+  const [monte, land] = vol(c.t, c.dur, c.quand, Math.min(Math.max(0.28, c.diveY), 1.7) - 0.25, 0.18);
   const up = t > 0.86 ? (t - 0.86) / 0.14 : 0;
   const high = Math.max(0.28, c.diveY);
   if (Math.abs(c.az) > 0.5) {
     s.roll = (side >= 0 ? 1 : -1) * 1.45 * e * (1 - up);
-    s.y = HIP + (Math.min(high, 1.7) - HIP) * e * (1 - land) + (0.25 - HIP) * land * (1 - up);
+    s.y = HIP + (Math.min(high, 1.7) - HIP) * monte * (1 - land) + (0.25 - HIP) * land * (1 - up);
   } else {
     s.pitch = -1.35 * e * (1 - up);
     s.y = HIP - 0.65 * e * (1 - up);
   }
   s.shL = 3.0 * e; s.shR = 3.0 * e; s.shLX = -0.2; s.shRX = 0.2; s.elL = 0.15; s.elR = 0.15;
   s.hipL = 0.2; s.hipR = -0.25; s.kneeL = -0.35; s.kneeR = -0.55; s.lean = 0;
+  uneMain(s, c.geste, side >= 0 ? 1 : -1, e * (1 - up));
+}
+
+const BRAS = (s, droite, leve, ecart, coude, w = 1) => { const c = droite ? 'R' : 'L'; s[`sh${c}`] = mix(s[`sh${c}`], leve, w); s[`sh${c}X`] = mix(s[`sh${c}X`], droite ? ecart : -ecart, w); s[`el${c}`] = mix(s[`el${c}`], coude, w); };
+const JAMBE = (s, droite, avant, ecart, genou, w = 1) => { const c = droite ? 'R' : 'L'; s[`hip${c}`] = mix(s[`hip${c}`], avant, w); s[`hip${c}X`] = mix(s[`hip${c}X`], droite ? -ecart : ecart, w); s[`knee${c}`] = mix(s[`knee${c}`], genou, w); };
+/** Plongeon d'une seule main : celle du bas au ras du sol, celle du dessus en lucarne. L'autre bras s'écarte du ballon. `cote` : +1 à sa droite. */
+export function uneMain(s, geste, cote, w) {
+  if (geste !== GESTE.BAS && geste !== GESTE.HAUT) return;
+  if (geste === GESTE.BAS) BRAS(s, cote < 0, 0.35, 0.5, 0.75, w); else BRAS(s, cote > 0, 0.65, 0.3, 0.9, w);      // en lucarne, c'est le bras du dessous : plié devant lui, il amortit la chute
+}
+
+// Gardien debout, pris de près : il se fait grand d'un coup, puis il se reprend. Bras et jambe du côté du ballon d'abord.
+function parade(s, c) {
+  const cote = c.side * Math.cos(c.facing) >= 0 ? 1 : -1, pres = cote > 0, o = clamp01(c.t / 0.16), k = ease(o) * (1 - ease(clamp01((c.t - c.dur + 0.24) / 0.24))), bas = c.diveY < 0.6, haut = c.diveY > 1.5;
+  s.pitch = 0; s.twist = 0; s.yaw = 0;
+  if (c.geste === GESTE.PIED) {
+    // Appui fléchi, l'autre jambe part au ras du sol ; les bras tiennent l'équilibre.
+    s.y = HIP - 0.17 * k; s.roll = -0.16 * cote * k; s.lean = 0.16 * k; s.nod = 0.3 * k;
+    JAMBE(s, pres, 0.3, 0.85, -0.12, k); JAMBE(s, !pres, 0.3, 0.1, -0.85, k); BRAS(s, pres, 0.35, 0.75, 0.5, k); BRAS(s, !pres, 0.3, 0.95, 0.45, k);
+  } else if (c.geste === GESTE.BLOC) {
+    // Un genou vers le sol, l'autre jambe ouverte, bras bas et larges, buste droit.
+    s.y = HIP - 0.4 * k; s.roll = 0.08 * cote * k; s.lean = 0.26 * k; s.nod = 0.1 * k;
+    JAMBE(s, pres, 0.95, 0.62, -1.15, k); JAMBE(s, !pres, 0.1, 0.16, -1.55, k); BRAS(s, pres, 0.4, 0.85, 0.25, k); BRAS(s, !pres, 0.4, 0.8, 0.25, k);
+  } else {
+    // Le gardien de handball : bras et jambes en étoile, tout le côté fermé.
+    s.y = HIP - (bas ? 0.24 : 0.12) * k; s.roll = 0.14 * cote * k; s.lean = 0.06 * k; s.nod = (bas ? 0.3 : 0) * k;
+    JAMBE(s, pres, 0.3, bas ? 1.0 : haut ? 0.45 : 0.8, -0.14, k); JAMBE(s, !pres, 0.2, 0.3, bas ? -0.8 : -0.45, k);
+    BRAS(s, pres, 0.25, bas ? 0.7 : haut ? 2.25 : 1.35, 0.15, k); BRAS(s, !pres, 0.25, haut ? 1.5 : 1.25, 0.25, k);
+  }
 }
 
 function hold(s) { s.shL = 0.85; s.shR = 0.85; s.shLX = -0.05; s.shRX = 0.05; s.elL = 1.25; s.elR = 1.25; }
@@ -292,7 +335,7 @@ function deject(s, c) {
 }
 
 const CLIPS = {
-  ready, tackle, slide, fall, header, skill, dive, hold, throw: throwIn, celebrate, deject, shoulder, volley, claim, relance, feinte,
+  ready, tackle, slide, fall, header, skill, dive, hold, throw: throwIn, celebrate, deject, shoulder, volley, claim, relance, feinte, parade,
   pass: (s, c) => kick(s, c, 'pass'), shot: (s, c) => kick(s, c, 'shot'), lob: (s, c) => kick(s, c, 'lob'),
 };
 
@@ -347,7 +390,8 @@ export class AnimationMachine {
     c.i = i; c.time = this.time; c.speed = speed; c.phase = frame[k + F.PHASE]; c.push = a.push;
     c.t = frame[k + F.T]; c.dur = frame[k + F.DUR] || 1; c.contact = frame[k + F.CONTACT]; c.trap = frame[k + F.TRAP];
     c.ax = frame[k + F.AX]; c.az = frame[k + F.AZ]; c.ay = frame[k + F.AY]; c.side = frame[k + F.SIDE]; c.diveY = frame[k + F.DIVEY];
-    c.tenu = tientTouche(frame, k, i);
+    if (state === S.dive) { if (a.state !== S.dive) { a.quand = 0.3; a.tard = 0; } const d = ballonDans(frame, frame[k + F.X], frame[k + F.Z], frame[k + F.FACING]); if (d >= 0 && a.quand > c.t + 0.03) a.quand = Math.min(c.t + d, a.tard ||= c.t + d + RECUL); c.quand = a.quand; }      // au contact, l'heure ne bouge plus : le ballon est déjà dévié
+    c.tenu = tientTouche(frame, k, i); c.geste = i % 11 === 0 && i < 22 ? frame[GESTE_AT + i / 11] : 0;
     c.facing = facing; c.prep = frame[k + F.PREP]; c.prepT = frame[k + F.PREPT]; c.ballY = frame[BALL_AT + 1];
 
     if (state !== a.state) {

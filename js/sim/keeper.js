@@ -6,6 +6,8 @@ import { doPass, doLob, openness, laneRisk, startKick } from './actions.js';
 import { ARRET, freiner, bonMoment, chancePrise, enLAir, revenir, sauter, sortir, sortirSeul, seCoucher, resterDansLaSurface, relancerMain, jouerAuPied } from './sortie.js';
 import { PRED_N, PRED_DT } from './match.js';
 
+import { GESTE, MOU, aDeuxMains, couvre, dUneMain, dispute, mesurerTir, reflexe, renvoyer } from './parades.js';
+
 export function inOwnBox(m, team, x, z, margin = 0) {
   const u = -x * m.dir(team);
   return u > HALF_L - BOX_DEPTH - margin && u < HALF_L + 2.5 && Math.abs(z) < BOX_HALF_W + margin;
@@ -80,8 +82,9 @@ function updateKeeper(m, k, t) {
     if (gk.holdT > 1.7) distribute(m, k);
     return;
   }
-  if (k.action === ACT.DIVE || k.action === ACT.FALL || k.action === ACT.TACKLE) return;
-  if (k.action === ACT.CLAIM) { enLAir(k); return; }
+  if (k.action === ACT.PARADE && bonMoment(m, k)) k.gk.geste = GESTE.MAINS;      // bras écartés, mais l'appui vient au bon moment : ses deux mains reviennent sur le ballon
+  if (k.action === ACT.DIVE || k.action === ACT.FALL || k.action === ACT.TACKLE || k.action === ACT.PARADE) return;
+  if (k.action === ACT.CLAIM) { enLAir(k); if (k.actionT < k.contact) k.gk.geste = dispute(m, k) ? GESTE.POINGS : GESTE.MAINS; return; }
   if (m.keeperFrozen > 0) return;
   // Ballon au pied : le joueur dirige, sinon il relance seul.
   if (m.owner === k.id) { if (k.human < 0) jouerAuPied(m, k, t); return; }
@@ -127,10 +130,11 @@ function updateKeeper(m, k, t) {
       gk.err = clamp(m.rng.gauss(), -2, 2) * (diff.keeperErr + (soft ? soft.keeperErr : 0));  // erreur de lecture (m) : il part d'abord où il croit voir le ballon, puis se reprend
       gk.lecture = Math.abs(gk.err) * LECTURE;
       gk.manque = lerp(...MANQUE, (gk.react * 37) % 1);      // sans tirage de plus : les mêmes matchs se rejouent
-      gk.surpris = surprise(m, k, t, diff.keeperErr + (soft ? soft.keeperErr : 0)); gk.croit = passe.z; gk.pied = m.lastTouch;
+      gk.surpris = surprise(m, k, t, diff.keeperErr + (soft ? soft.keeperErr : 0)); gk.croit = passe.z; gk.pied = m.lastTouch; gk.geste = 0; mesurerTir(m, k, passe);
     }
     else if (!gk.surpris && m.lastTouch !== gk.pied && Math.abs(trajet(m, k, t).z - gk.croit) > DEVIE) gk.surpris = 'dévié';
     gk.react -= DT;
+    if (reflexe(m, k, t, trajet(m, k, t))) return;      // de trop près pour plonger
     if (m.time - gk.parti < 0.6 && len(b.x - k.x, b.z - k.z) > ARRET) freiner(k);      // le tir part pendant sa sortie : il plante ses appuis
     if (gk.react <= 0) { reactToShot(m, k, t); return; }
     essayer(m, k, t);
@@ -216,7 +220,9 @@ export const pousseMax = (k, aide) => POUSSE + (aide ? 0.5 : 0) + (k.attrs.keep 
 
 /** Il se jette de côté : les gants seront à `ecart` mètres dans `dans` secondes, à la hauteur `y`. */
 export function plonger(m, k, side, ecart, dans, y, aide = false) {
-  const v = clamp((ecart - envergure(k, dans, 0)) / (Math.max(Math.min(dans, 0.5), 0.12) * 0.95), 0.4, pousseMax(k, aide));
+  // Deux mains si elles suffisent, une seule pour aller plus loin.
+  const deux = m.ball.speed() < MOU || ecart <= aDeuxMains(k, envergure(k, dans, pousseMax(k, aide)), aide || bonMoment(m, k)), v = clamp((ecart - envergure(k, dans, 0)) / (Math.max(Math.min(dans, 0.5), 0.12) * 0.95), 0.4, pousseMax(k, aide));
+  k.gk.geste = deux ? GESTE.MAINS : dUneMain(y);
   m.setAction(k, ACT.DIVE, 0.95, 0, side);
   k.vx = 0; k.vz = side * v;
   k.gk.diveSide = side;
@@ -330,7 +336,7 @@ function essayer(m, k, t, battu = false) {
   if (!battu && reste > 0.02 && adz <= envergure(k, reste, v) + CORPS + FROLE * 0.5) return false;
   if (adz < 0.9 && p.y >= 1.9) {
     if (tc > 0.24) return false;
-    sauter(m, k, Math.max(0.06, tc), p.y, { x: k.x, z: k.z }); gk.battu = m.time;
+    sauter(m, k, Math.max(0.06, tc), p.y, { x: k.x, z: k.z }); gk.battu = m.time; gk.geste = GESTE.MAINS;
     return true;
   }
   if (envergure(k, TARD, v) + 0.9 < adz || (tc === 0 && adz > 1.4)) { k.mx = 0; k.mz = side * PAS_CHASSES; return true; }      // vraiment hors d'atteinte : un pas, et il le regarde passer
@@ -343,7 +349,7 @@ function essayer(m, k, t, battu = false) {
   let elan = TARD;
   while (elan > 0.03 && pousseBattu(k, elan, adz, p.y, gk.manque) < 0.4) elan -= 0.02;
   if (tc > elan) return false;
-  plonger(m, k, side, adz, tc, p.y); gk.battu = m.time;
+  plonger(m, k, side, adz, tc, p.y); gk.battu = m.time; gk.geste = GESTE.MAINS;
   k.vz = side * clamp(pousseBattu(k, tc, adz, p.y, gk.manque), 0.4, v);
   return true;
 }
@@ -359,7 +365,7 @@ export function keeperContact(m) {
     const k = m.keeperOf(t);
     if (k.sentOff || k.kickCd > 0 || k.action === ACT.FALL) continue;
     if (!mainPermise(m, k)) continue;
-    const diving = k.action === ACT.DIVE, saute = k.action === ACT.CLAIM;
+    const diving = k.action === ACT.DIVE, saute = k.action === ACT.CLAIM, debout = k.action === ACT.PARADE;
     const speed = b.speed();
     let hit = false, stretch = 0;
     for (let s = 0; s <= 4 && !hit; s++) {
@@ -375,6 +381,10 @@ export function keeperContact(m) {
         const ay = lerp(1.0, k.gk.diveY, e) * clamp(0.35 + along / reach, 0, 1) + (1 - clamp(0.35 + along / reach, 0, 1)) * 0.6;
         const dx = x - k.x - ux * along, dz = z - az, dy = y - ay;
         if (dx * dx + dz * dz + dy * dy * 0.6 < 0.5 * 0.5) { hit = true; stretch = clamp(along / 1.7, 0, 1); }
+      } else if (debout) {
+        // Bras ou jambe écartés : plus large que le corps, du côté du geste.
+        const u = (z - k.z) * k.gk.diveSide;
+        if (Math.abs(x - k.x) < 0.34 && u > -0.52 && u < couvre(k, u, y) && y < 2.25) { hit = true; stretch = clamp(Math.abs(u) / (k.gk.geste === GESTE.MAINS ? 0.6 : 0.9), 0, 1); }
       } else {
         const d = len(x - k.x, z - k.z);
         const r = saute ? 0.5 : speed < 9 ? 0.95 : 0.52;
@@ -384,7 +394,8 @@ export function keeperContact(m) {
     }
     if (!hit || ((diving || saute) && echappe(m, k, t))) continue;
     const shot = m.shot.active && m.shot.team !== t;
-    const bien = bonMoment(m, k), caught = m.rng.chance(chancePrise(m, k, speed, stretch, b.y, diving, shot, lance(m, k)) - (shot && !diving && !bien && speed > 17.5 ? BOUGE * clamp(Math.abs(k.vz) / 1.2, 0, 1) : 0));
+    const bien = bonMoment(m, k), une = (debout && k.gk.geste !== GESTE.MAINS) || (diving && (k.gk.geste === GESTE.BAS || k.gk.geste === GESTE.HAUT)) || (saute && dispute(m, k));
+    const caught = m.rng.chance(chancePrise(m, k, speed, stretch, b.y, diving, shot, lance(m, k)) - (shot && !diving && !bien && speed > 17.5 ? BOUGE * clamp(Math.abs(k.vz) / 1.2, 0, 1) : 0)) && !une;      // une main ne garde jamais
     const wasHeld = speed < 5 && !shot;
     if (shot) {
       m.stats[t].saves++; k.saves++;
@@ -397,6 +408,7 @@ export function keeperContact(m) {
       // En plongeon ou en l'air, il finit son geste ballon serré contre lui.
       if (!diving && !saute) m.setAction(k, ACT.HOLD, 99);
       k.gk.bien = bien;
+      k.gk.geste = GESTE.MAINS;
       if (shot) m.emit('save', t, k.id, m.shot.by, 1);
       else if (!wasHeld) m.emit('claim', t, k.id);
       m.shot.active = false;
@@ -404,8 +416,9 @@ export function keeperContact(m) {
       return true;
     }
     if (!deflectTouch(m, k)) return true;
-    if (shot) m.emit('save', t, k.id, m.shot.by, 0);
-    parry(m, k, t, speed, bien);
+    if (saute && une) k.gk.geste = GESTE.POINGS; else if (!une) k.gk.geste = GESTE.PAUMES;
+    if (shot) m.emit('save', t, k.id, m.shot.by, 0); else if (k.gk.geste === GESTE.POINGS) m.emit('poings', t, k.id);
+    if (!renvoyer(m, k, t, speed)) parry(m, k, t, speed, bien);
     k.kickCd = k.touchCd = 0.4;
     if (!diving && !saute && speed > 17.5) k.stun = 0.5;      // un tir appuyé repoussé debout le déséquilibre
     return true;

@@ -3,7 +3,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { HALF_L, HALF_W, SPOT_DIST } from '../sim/constants.js';
 import { clamp } from '../core/math.js';
-import { BALL_AT, STRIDE } from './snapshot.js';
+import { BALL_AT, SCENE_AT, STRIDE } from './snapshot.js';
+import { LIGNE_Z } from '../sim/banc.js';
 
 // Géométrie de la caméra de diffusion (rapportée à la distance d = 50 × zoom).
 const HEIGHT = 0.4, DEPTH = 0.9, SLIDE = 0.62, AHEAD = -2.5;
@@ -204,6 +205,13 @@ export class Director {
       l.set(x, 1.2, z);
       fov = 36;
       stiff = 3;
+    } else if (this.mode === 'change') {
+      // Un changement : posée sur la pelouse, face aux bancs. Elle voit le numéro de celui qui sort et le visage de celui qui entre.
+      const c = (this.quiEntre = f[SCENE_AT] >= 0 ? f[SCENE_AT] : this.quiEntre ?? 0) < 11 ? -1 : 1, x = c * 6, large = cam.aspect < 1 ? 1.9 : 1;
+      p.set(x - c * 2.6, 1.95, LIGNE_Z + 10.6 * large);
+      l.set(x + c * 0.45, 1.25, LIGNE_Z);
+      fov = 30;
+      stiff = 2;
     } else if (this.mode === 'intro') {
       const s = Math.min(1, this.t / 11);
       p.set(-20 + s * 40, 2.4 + s * 1.2, 11.5);

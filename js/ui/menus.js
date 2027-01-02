@@ -82,7 +82,7 @@ export class Menus {
 
   render(rec) {
     const item = rec.item;
-    if (item.type === 'carte') { rec.el.innerHTML = item.rendre(rec.el); return; }
+    if (item.rendre) { rec.el.innerHTML = item.rendre(rec.el); return; }
     if (item.type === 'choice') {
       rec.el.innerHTML = `<span class="label">${item.label}</span><span class="choice"><b data-dir="-1">◀</b><span class="value"></span><b data-dir="1">▶</b></span>`;
     } else if (item.type === 'slider') {
